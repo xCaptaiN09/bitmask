@@ -1,4 +1,5 @@
 /bitmask
 *.log
+!testdata/eval/04-large-spill/repo/big.log
 *.swp
 .DS_Store
