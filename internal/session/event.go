@@ -227,6 +227,7 @@ type UsagePayload struct {
 	EstimatedInputTokens int     `json:"estimated_input_tokens,omitempty"`
 	CostUSD              float64 `json:"cost_usd,omitempty"`
 	CacheStatus          string  `json:"cache_status,omitempty"`
+	Kind                 string  `json:"kind,omitempty"` // "" | keepalive | subagent
 }
 
 // HandoffPayload records a handoff boundary without mutating prior messages.

@@ -196,6 +196,8 @@ type CostStatus struct {
 	CacheTTLRemainSec    int     `json:"cache_ttl_remain_sec,omitempty"`
 	LastPromptTokens     int     `json:"last_prompt_tokens,omitempty"`
 	ContextWindow        int     `json:"context_window,omitempty"`
+	CacheSavingsUSD      float64 `json:"cache_savings_usd,omitempty"`
+	KeepaliveCostUSD     float64 `json:"keepalive_cost_usd,omitempty"`
 }
 
 // ApprovalEntry describes one cached bash command approval.

@@ -72,6 +72,8 @@ type Engine struct {
 	turnCancel  context.CancelFunc
 	turnActive  bool
 	turnWG      sync.WaitGroup
+	closeCtx    context.Context
+	closeCancel context.CancelFunc
 }
 
 // New constructs an Engine without starting a session yet.
@@ -129,6 +131,8 @@ func New(opts Options) (*Engine, error) {
 		effort:           cfg.Effort,
 		pendingApprovals: make(map[string]chan tools.ApprovalDecision),
 	}
+	e.closeCtx, e.closeCancel = context.WithCancel(context.Background())
+	e.startKeepalive(e.closeCtx)
 
 	switch {
 	case opts.Approver != nil:
@@ -286,6 +290,7 @@ func (e *Engine) startSessionLocked(params protocol.SessionStartParams, parentID
 		Approver:  e.approver,
 		Residency: residency,
 		Sandbox:   e.cfg.Sandbox,
+		Diagnostics: e.cfg.Diagnostics,
 	})
 	if err != nil {
 		return protocol.SessionSnapshot{}, err
@@ -367,6 +372,7 @@ func (e *Engine) ResumeSession(sessionID string) (protocol.SessionSnapshot, erro
 		Approver:  e.approver,
 		Residency: residency,
 		Sandbox:   e.cfg.Sandbox,
+		Diagnostics: e.cfg.Diagnostics,
 	})
 	if err != nil {
 		_ = log.Close()
@@ -702,6 +708,7 @@ func (e *Engine) ClearApprovals() {
 
 // Close cancels any active turn, waits briefly for cleanup, and closes the session log.
 func (e *Engine) Close() error {
+	e.closeCancel()
 	e.CancelTurn()
 	e.turnWG.Wait()
 
@@ -726,6 +733,9 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 	e.mu.Unlock()
 
 	e.captureCheckpoint(text)
+
+	brk := newBreaker()
+	gateRuns := 0
 
 	if _, err := log.Append(session.Event{
 		Type:        session.EventUserMessage,
@@ -815,10 +825,27 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 		e.emit(protocol.NotifyStatus, snap)
 
 		if len(toolCalls) == 0 {
+			if e.cfg.VerifyCommand != "" && gateRuns < maxGateRuns {
+				passed, output := e.runVerifyGate(ctx)
+				if !passed {
+					gateRuns++
+					if _, err := log.Append(session.Event{
+						Type:        session.EventUserMessage,
+						UserMessage: &session.MessagePayload{Blocks: []session.ContentBlock{{Type: session.BlockText, Text: gateNote(e.cfg.VerifyCommand, output)}}},
+					}); err != nil {
+						return "", false, err
+					}
+					e.mu.Lock()
+					e.updateIndexLocked()
+					e.mu.Unlock()
+					continue
+				}
+			}
 			return res.StopReason, false, nil
 		}
 
 		ctxTokens := res.Usage.InputTokens + res.Usage.CacheReadTokens + res.Usage.CacheWriteTokens
+		steerNeeded, abortNeeded := false, false
 		for i, tc := range toolCalls {
 			if ctx.Err() != nil {
 				e.appendCancelledTools(log, sid, toolCalls[i:])
@@ -842,6 +869,15 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 				}
 			} else {
 				out = reg.Execute(ctx, callReq)
+			}
+			argsHash := ""
+			if out.Meta != nil {
+				argsHash = out.Meta.ArgsHash
+			}
+			if steer, abort := brk.record(tc.Name, argsHash, out.IsError); steer {
+				steerNeeded = true
+			} else if abort {
+				abortNeeded = true
 			}
 			if _, err := log.Append(session.Event{
 				Type: session.EventToolResult,
@@ -875,6 +911,17 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 				e.updateIndexLocked()
 				e.mu.Unlock()
 				return "", true, nil
+			}
+		}
+		if abortNeeded {
+			return "", false, fmt.Errorf("progress breaker: identical tool call failed %d times; turn aborted", breakerAbortAt)
+		}
+		if steerNeeded {
+			if _, err := log.Append(session.Event{
+				Type:        session.EventUserMessage,
+				UserMessage: &session.MessagePayload{Blocks: []session.ContentBlock{{Type: session.BlockText, Text: breakerSteerText}}},
+			}); err != nil {
+				return "", false, err
 			}
 		}
 		e.mu.Lock()
@@ -959,6 +1006,7 @@ func (e *Engine) costStatusLocked() protocol.CostStatus {
 		}
 	}
 
+	savings, keepaliveCost := e.cacheSavingsLocked()
 	return protocol.CostStatus{
 		SessionID:            e.sessionID,
 		Turns:                s.Turns,
@@ -974,6 +1022,8 @@ func (e *Engine) costStatusLocked() protocol.CostStatus {
 		CacheTTLRemainSec:    remainSec,
 		LastPromptTokens:     lastPrompt,
 		ContextWindow:        caps.ContextWindow,
+		CacheSavingsUSD:      savings,
+		KeepaliveCostUSD:     keepaliveCost,
 	}
 }
 

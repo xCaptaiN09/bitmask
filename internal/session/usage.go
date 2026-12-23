@@ -22,7 +22,9 @@ func SummarizeUsage(events []Event) UsageSummary {
 			continue
 		}
 		u := ev.Usage
-		s.Turns++
+		if u.Kind == "" {
+			s.Turns++
+		}
 		s.InputTokens += u.InputTokens
 		s.OutputTokens += u.OutputTokens
 		s.CacheReadTokens += u.CacheReadTokens

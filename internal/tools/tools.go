@@ -158,6 +158,7 @@ type Config struct {
 	BashDefault time.Duration
 	BashMax     time.Duration
 	Sandbox     string // off | workspace-write | read-only (Linux Landlock)
+	Diagnostics string // auto | off — fast syntax checks after edit/write
 }
 
 // Registry executes the frozen toolset locked to a session's Mode.
@@ -172,6 +173,7 @@ type Registry struct {
 	bashDefault time.Duration
 	bashMax     time.Duration
 	sandbox     string
+	diagnostics string
 }
 
 // NewRegistry creates a tool registry locked to cfg.Mode.
@@ -232,6 +234,7 @@ func NewRegistry(cfg Config) (*Registry, error) {
 		bashDefault: bashDefault,
 		bashMax:     bashMax,
 		sandbox:     cfg.Sandbox,
+		diagnostics: cfg.Diagnostics,
 	}, nil
 }
 
@@ -275,6 +278,11 @@ func (r *Registry) Execute(ctx context.Context, req CallRequest) CallResult {
 	}
 	if res.Meta.ArgsHash == "" {
 		res.Meta.ArgsHash = argsHash
+	}
+	if !res.IsError && r.diagnostics != "off" && (req.Name == "edit" || req.Name == "write") && res.Meta.Path != "" && res.Meta.SpillPath == "" {
+		if diag := diagnostics(res.Meta.Path); diag != "" {
+			res.Content += "\n[diagnostics: syntax errors after this change]\n" + diag
+		}
 	}
 	return res
 }

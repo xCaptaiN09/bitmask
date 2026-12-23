@@ -900,6 +900,10 @@ func (m Model) costCmd() tea.Cmd {
 		text := fmt.Sprintf("cost: $%.4f | turns=%d | in=%d read=%d write=%d out=%d | hit=%.0f%% | reconcile=%.2fx | cache=%s",
 			c.CostUSD, c.Turns, c.InputTokens, c.CacheReadTokens, c.CacheWriteTokens, c.OutputTokens,
 			c.CacheHitRatio*100, c.ReconcileRatio, c.CacheState)
+		if c.CacheSavingsUSD > 0 || c.KeepaliveCostUSD > 0 {
+			text += fmt.Sprintf("\nledger: cache saved $%.4f vs cold · keepalive spent $%.4f · net $%.4f",
+				c.CacheSavingsUSD, c.KeepaliveCostUSD, c.CacheSavingsUSD-c.KeepaliveCostUSD)
+		}
 		return actionResultMsg{note: text}
 	}
 }
