@@ -39,6 +39,8 @@ const (
 	MethodCheckpointList  = "checkpoint.list"
 	MethodCheckpointUndo  = "checkpoint.undo"
 	MethodSandboxSet      = "sandbox.set"
+	MethodSessionFork     = "session.fork"
+	MethodMCPList         = "mcp.list"
 	MethodShutdown        = "shutdown"
 )
 
@@ -286,6 +288,18 @@ type SandboxSetResult struct {
 	Mode      string `json:"mode"`
 	Available bool   `json:"available"`
 	Note      string `json:"note,omitempty"`
+}
+
+// MCPToolEntry describes one discovered MCP tool.
+type MCPToolEntry struct {
+	Server      string `json:"server"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// MCPListResult lists MCP tools available in the active session.
+type MCPListResult struct {
+	Tools []MCPToolEntry `json:"tools"`
 }
 
 // StreamNotification forwards incremental provider stream events to clients.

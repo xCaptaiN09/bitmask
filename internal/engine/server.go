@@ -242,6 +242,16 @@ func (s *Server) dispatch(ctx context.Context, msg protocol.Message) (protocol.M
 		}
 		return okResp(res), false
 
+	case protocol.MethodSessionFork:
+		snap, err := s.engine.Fork()
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(snap), false
+
+	case protocol.MethodMCPList:
+		return okResp(s.engine.ListMCP()), false
+
 	case protocol.MethodShutdown:
 		s.engine.CancelTurn()
 		return okResp(protocol.AckResult{OK: true}), true

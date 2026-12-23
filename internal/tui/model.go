@@ -38,6 +38,8 @@ type Client interface {
 	ListCheckpoints(ctx context.Context) (protocol.CheckpointListResult, error)
 	Undo(ctx context.Context) (protocol.UndoResult, error)
 	SetSandbox(ctx context.Context, mode string) (protocol.SandboxSetResult, error)
+	Fork(ctx context.Context) (protocol.SessionSnapshot, error)
+	ListMCP(ctx context.Context) (protocol.MCPListResult, error)
 	Shutdown(ctx context.Context) error
 }
 
@@ -109,6 +111,8 @@ var slashCommands = []slashSpec{
 	{name: "/export", hint: "[path] markdown transcript", arg: true},
 	{name: "/undo", hint: "revert last turn's file changes"},
 	{name: "/checkpoints", hint: "list worktree snapshots"},
+	{name: "/fork", hint: "branch session from current state"},
+	{name: "/mcp", hint: "list MCP server tools"},
 	{name: "/sandbox", hint: "<off|workspace-write|read-only>", arg: true},
 	{name: "/setup", hint: "provider & key wizard"},
 	{name: "/clear", hint: "clear viewport only"},
@@ -555,6 +559,10 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m, m.initDocCmd()
 	case "/undo":
 		return m, m.undoCmd()
+	case "/fork":
+		return m, m.forkCmd()
+	case "/mcp":
+		return m, m.mcpCmd()
 	case "/checkpoints":
 		return m, m.checkpointsCmd()
 	case "/sandbox":
@@ -983,6 +991,38 @@ func (m Model) shellCmd(command string) tea.Cmd {
 			out = "(no output)"
 		}
 		return actionResultMsg{note: out}
+	}
+}
+
+func (m Model) forkCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		snap, err := m.client.Fork(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		return actionResultMsg{snap: &snap, note: "forked session " + shortID(snap.SessionID) + " — original untouched"}
+	}
+}
+
+func (m Model) mcpCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.ListMCP(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		if len(res.Tools) == 0 {
+			return actionResultMsg{note: "no MCP tools (configure ~/.config/bitmask/mcp.json, then /new)"}
+		}
+		var b strings.Builder
+		b.WriteString("MCP tools:")
+		for _, t := range res.Tools {
+			fmt.Fprintf(&b, "\n  %s/%s", t.Server, t.Name)
+		}
+		return actionResultMsg{note: b.String()}
 	}
 }
 

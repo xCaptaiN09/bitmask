@@ -118,6 +118,12 @@ func (f *fakeClient) SetSandbox(_ context.Context, mode string) (protocol.Sandbo
 	f.sandboxMode = mode
 	return protocol.SandboxSetResult{Mode: mode, Available: true}, nil
 }
+func (f *fakeClient) Fork(context.Context) (protocol.SessionSnapshot, error) {
+	return protocol.SessionSnapshot{SessionID: "20261223T060300Z-fork0001", Mode: session.ModeGuided, Model: "claude-sonnet-5-5", Effort: "medium"}, nil
+}
+func (f *fakeClient) ListMCP(context.Context) (protocol.MCPListResult, error) {
+	return protocol.MCPListResult{}, nil
+}
 func (f *fakeClient) Shutdown(context.Context) error {
 	f.shutdown++
 	return nil

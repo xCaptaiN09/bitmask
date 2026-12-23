@@ -102,7 +102,7 @@ func TestModeToolsetsAndInvokeStub(t *testing.T) {
 		Name:      "invoke",
 		Input:     json.RawMessage(`{"skill":"lint","args":{"strict":true}}`),
 	})
-	if !inv.IsError || !strings.Contains(inv.Content, "not enabled in v1: lint") {
+	if !inv.IsError || !strings.Contains(inv.Content, "not enabled: lint") {
 		t.Fatalf("unexpected invoke result: %+v", inv)
 	}
 

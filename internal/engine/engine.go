@@ -13,6 +13,7 @@ import (
 	"github.com/xCaptaiN09/bitmask/internal/checkpoint"
 	"github.com/xCaptaiN09/bitmask/internal/config"
 	"github.com/xCaptaiN09/bitmask/internal/contextdocs"
+	"github.com/xCaptaiN09/bitmask/internal/mcp"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
 	"github.com/xCaptaiN09/bitmask/internal/provider"
 	"github.com/xCaptaiN09/bitmask/internal/session"
@@ -69,6 +70,7 @@ type Engine struct {
 	residency   *tools.Residency
 	registry    *tools.Registry
 	ckpt        *checkpoint.Manager
+	mcpMgr      *mcp.Manager
 	turnCancel  context.CancelFunc
 	turnActive  bool
 	turnWG      sync.WaitGroup
@@ -282,6 +284,8 @@ func (e *Engine) startSessionLocked(params protocol.SessionStartParams, parentID
 	if err != nil {
 		return protocol.SessionSnapshot{}, err
 	}
+	mcpDefs := e.startMCP()
+	toolDefs = append(toolDefs, mcpDefs...)
 	residency := tools.NewResidency()
 	reg, err := tools.NewRegistry(tools.Config{
 		Mode:      mode,
@@ -291,6 +295,9 @@ func (e *Engine) startSessionLocked(params protocol.SessionStartParams, parentID
 		Residency: residency,
 		Sandbox:   e.cfg.Sandbox,
 		Diagnostics: e.cfg.Diagnostics,
+		ExtraTools: mcpDefs,
+		MCPCall:    e.mcpCall(),
+		Subagent:   e.runSubagent,
 	})
 	if err != nil {
 		return protocol.SessionSnapshot{}, err
@@ -365,6 +372,7 @@ func (e *Engine) ResumeSession(sessionID string) (protocol.SessionSnapshot, erro
 	}
 	residency := tools.NewResidency()
 	residency.SeedFromEvents(events)
+	e.startMCP()
 	reg, err := tools.NewRegistry(tools.Config{
 		Mode:      st.Mode,
 		WorkDir:   workDir,
@@ -373,6 +381,9 @@ func (e *Engine) ResumeSession(sessionID string) (protocol.SessionSnapshot, erro
 		Residency: residency,
 		Sandbox:   e.cfg.Sandbox,
 		Diagnostics: e.cfg.Diagnostics,
+		ExtraTools: extraToolDefs(st.Tools, st.Mode),
+		MCPCall:    e.mcpCall(),
+		Subagent:   e.runSubagent,
 	})
 	if err != nil {
 		_ = log.Close()
@@ -714,6 +725,10 @@ func (e *Engine) Close() error {
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.mcpMgr != nil {
+		e.mcpMgr.Close()
+		e.mcpMgr = nil
+	}
 	if e.log == nil {
 		return nil
 	}

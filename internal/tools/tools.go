@@ -17,14 +17,16 @@ import (
 )
 
 const frontierSystemPrompt = `You are bitmask, a concise coding agent operating inside a local repository.
-Use bash for inspection, edits, builds, and tests. Use invoke only when a skill is listed in the conversation.
+Use bash for inspection, edits, builds, and tests.
+Use invoke to delegate work: skill "scout" for read-only codebase exploration, skill "task" for an autonomous subtask; pass {"task": "..."} in args.
 Make minimal surgical changes matching existing conventions.
 Never leave temporary files inside the repository.
 Verify edits by running the relevant build or test command before reporting completion.
 If a command fails or times out, inspect the exact error and fix the root cause before retrying.`
 
 const guidedSystemPrompt = `You are bitmask, a concise coding agent operating inside a local repository.
-Use read, edit, write, and bash directly. Use invoke only when a skill is listed in the conversation.
+Use read, edit, write, and bash directly.
+Use invoke to delegate work: skill "scout" for read-only codebase exploration, skill "task" for an autonomous subtask; pass {"task": "..."} in args.
 Prefer read and edit for targeted file inspection and minimal surgical changes matching existing conventions.
 Pass raw:true to read only when you must re-display content already in active context.
 Never leave temporary files inside the repository.
@@ -159,6 +161,9 @@ type Config struct {
 	BashMax     time.Duration
 	Sandbox     string // off | workspace-write | read-only (Linux Landlock)
 	Diagnostics string // auto | off — fast syntax checks after edit/write
+	ExtraTools  []session.ToolDef // MCP tools appended after the frozen core
+	MCPCall     func(ctx context.Context, server, tool string, args json.RawMessage) (string, bool, error)
+	Subagent    func(ctx context.Context, skill string, args json.RawMessage) (string, error)
 }
 
 // Registry executes the frozen toolset locked to a session's Mode.
@@ -174,6 +179,8 @@ type Registry struct {
 	bashMax     time.Duration
 	sandbox     string
 	diagnostics string
+	mcpCall     func(ctx context.Context, server, tool string, args json.RawMessage) (string, bool, error)
+	subagent    func(ctx context.Context, skill string, args json.RawMessage) (string, error)
 }
 
 // NewRegistry creates a tool registry locked to cfg.Mode.
@@ -219,15 +226,23 @@ func NewRegistry(cfg Config) (*Registry, error) {
 		bashDefault = bashMax
 	}
 
-	allowed := make(map[string]struct{}, len(defs))
+	allowed := make(map[string]struct{}, len(defs)+len(cfg.ExtraTools))
 	for _, d := range defs {
 		allowed[d.Name] = struct{}{}
+	}
+	allDefs := defs
+	for _, d := range cfg.ExtraTools {
+		if _, exists := allowed[d.Name]; exists {
+			continue // never shadow frozen core tools
+		}
+		allowed[d.Name] = struct{}{}
+		allDefs = append(allDefs, d)
 	}
 	return &Registry{
 		mode:        cfg.Mode,
 		workDir:     workDir,
 		allowed:     allowed,
-		defs:        defs,
+		defs:        allDefs,
 		approver:    approver,
 		spill:       spiller,
 		residency:   residency,
@@ -235,6 +250,8 @@ func NewRegistry(cfg Config) (*Registry, error) {
 		bashMax:     bashMax,
 		sandbox:     cfg.Sandbox,
 		diagnostics: cfg.Diagnostics,
+		mcpCall:     cfg.MCPCall,
+		subagent:    cfg.Subagent,
 	}, nil
 }
 
@@ -244,10 +261,11 @@ func (r *Registry) SetSandbox(mode string) { r.sandbox = mode }
 // Sandbox returns the current bash sandbox mode.
 func (r *Registry) Sandbox() string { return r.sandbox }
 
-// Definitions returns a copy of the frozen tool definitions for this registry.
+// Definitions returns a copy of this registry's tool definitions (core + extras).
 func (r *Registry) Definitions() []session.ToolDef {
-	defs, _ := ToolsForMode(r.mode)
-	return defs
+	out := make([]session.ToolDef, len(r.defs))
+	copy(out, r.defs)
+	return out
 }
 
 // Execute dispatches one tool call while enforcing the locked mode toolset.
@@ -258,17 +276,19 @@ func (r *Registry) Execute(ctx context.Context, req CallRequest) CallResult {
 	}
 
 	var res CallResult
-	switch req.Name {
-	case "bash":
+	switch {
+	case req.Name == "bash":
 		res = r.execBash(ctx, req)
-	case "read":
+	case req.Name == "read":
 		res = r.execRead(req)
-	case "edit":
+	case req.Name == "edit":
 		res = r.execEdit(req)
-	case "write":
+	case req.Name == "write":
 		res = r.execWrite(req)
-	case "invoke":
-		res = r.execInvoke(req)
+	case req.Name == "invoke":
+		res = r.execInvoke(ctx, req)
+	case strings.HasPrefix(req.Name, "mcp__"):
+		res = r.execMCP(ctx, req)
 	default:
 		res = errResult(fmt.Sprintf("unknown tool %q", req.Name), argsHash)
 	}
@@ -292,7 +312,7 @@ type invokeArgs struct {
 	Args  json.RawMessage `json:"args"`
 }
 
-func (r *Registry) execInvoke(req CallRequest) CallResult {
+func (r *Registry) execInvoke(ctx context.Context, req CallRequest) CallResult {
 	var args invokeArgs
 	if err := json.Unmarshal(defaultObject(req.Input), &args); err != nil {
 		return errResult(fmt.Sprintf("invalid invoke args: %v", err), "")
@@ -306,7 +326,37 @@ func (r *Registry) execInvoke(req CallRequest) CallResult {
 			return errResult("invoke args must be a JSON object", "")
 		}
 	}
-	return errResult(fmt.Sprintf("skill invocation is not enabled in v1: %s", args.Skill), "")
+	if r.subagent == nil {
+		return errResult(fmt.Sprintf("skill invocation is not enabled: %s", args.Skill), "")
+	}
+	out, err := r.subagent(ctx, args.Skill, args.Args)
+	if err != nil {
+		return errResult(fmt.Sprintf("skill %s failed: %v", args.Skill, err), "")
+	}
+	content, spillPath, spillErr := r.spill.Apply("invoke", req.ContextTokens, out)
+	if spillErr != nil {
+		return errResult(fmt.Sprintf("invoke spill error: %v", spillErr), "")
+	}
+	return CallResult{Content: content, Meta: &session.ToolResultMeta{SpillPath: spillPath}}
+}
+
+func (r *Registry) execMCP(ctx context.Context, req CallRequest) CallResult {
+	parts := strings.SplitN(req.Name, "__", 3)
+	if len(parts) != 3 || parts[1] == "" || parts[2] == "" {
+		return errResult(fmt.Sprintf("malformed mcp tool name %q", req.Name), "")
+	}
+	if r.mcpCall == nil {
+		return errResult("no MCP servers configured", "")
+	}
+	out, isErr, err := r.mcpCall(ctx, parts[1], parts[2], defaultObject(req.Input))
+	if err != nil {
+		return errResult(fmt.Sprintf("mcp call failed: %v", err), "")
+	}
+	content, spillPath, spillErr := r.spill.Apply(req.Name, req.ContextTokens, out)
+	if spillErr != nil {
+		return errResult(fmt.Sprintf("mcp spill error: %v", spillErr), "")
+	}
+	return CallResult{Content: content, IsError: isErr, Meta: &session.ToolResultMeta{SpillPath: spillPath}}
 }
 
 func (r *Registry) resolvePath(p string) (absPath, displayPath string, err error) {

@@ -261,6 +261,18 @@ func (c *Client) SetSandbox(ctx context.Context, mode string) (protocol.SandboxS
 	return out, err
 }
 
+func (c *Client) Fork(ctx context.Context) (protocol.SessionSnapshot, error) {
+	var out protocol.SessionSnapshot
+	err := c.Call(ctx, protocol.MethodSessionFork, nil, &out)
+	return out, err
+}
+
+func (c *Client) ListMCP(ctx context.Context) (protocol.MCPListResult, error) {
+	var out protocol.MCPListResult
+	err := c.Call(ctx, protocol.MethodMCPList, nil, &out)
+	return out, err
+}
+
 func (c *Client) Shutdown(ctx context.Context) error {
 	return c.Call(ctx, protocol.MethodShutdown, nil, nil)
 }
