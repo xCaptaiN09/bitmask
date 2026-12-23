@@ -18,7 +18,7 @@ func (m Model) renderMarkdown(text string) string {
 			if inFence {
 				lang := strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
 				if lang != "" {
-					out = append(out, m.styles.systemNote.Render("── "+lang))
+					out = append(out, m.styles.mdLangTag.Render("── "+lang))
 				}
 			}
 			continue

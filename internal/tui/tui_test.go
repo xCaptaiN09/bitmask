@@ -307,14 +307,15 @@ func TestTUIMarkdownAutocompleteHistoryAndSpinner(t *testing.T) {
 	m = next.(Model)
 
 	// Welcome banner shows repo and key hints.
-	if !strings.Contains(m.View().Content, "repo /home/dev/bitmask") || !strings.Contains(m.View().Content, "tab complete") {
+	if !strings.Contains(m.View().Content, "/home/dev/bitmask") || !strings.Contains(m.View().Content, "tab complete") {
 		t.Fatalf("welcome banner incomplete:\n%s", m.View().Content)
 	}
 
 	// Slash hint strip + tab completion.
 	m = typeText(m, "/ef")
-	if !strings.Contains(m.View().Content, "tab: /effort") {
-		t.Fatalf("expected slash hint strip:\n%s", m.View().Content)
+	hintView := m.View().Content
+	if !strings.Contains(hintView, "tab:") || !strings.Contains(hintView, "/effort") {
+		t.Fatalf("expected slash hint strip:\n%s", hintView)
 	}
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(Model)
@@ -378,9 +379,69 @@ func TestTUINarrow80ColumnStatusBarAndWelcomeNoClip(t *testing.T) {
 	})
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	content := next.(Model).View().Content
+	// Ensure 80-column header shows model, effort, cache, ctx, cost, and wrapped help hint.
 	for _, want := range []string{"abcdef01", "WARM 3m40s", "92%", "12.4K/200.0K", "$0.0123", "/help"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("80-column view clipped %q:\n%s", want, content)
+		}
+	}
+}
+
+func TestSetupWizardGeminiPresetAndLogo(t *testing.T) {
+	t.Setenv("GEMINI_API_KEY", "")
+	presets := []SetupPreset{
+		{
+			ID: "gemini", Name: "Gemini", Tag: "FREE TIER",
+			Description: "Google AI Studio", Provider: "openai",
+			BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+			EnvVar: "GEMINI_API_KEY", Models: []string{"gemini-2.5-flash", "gemini-2.5-pro"},
+			DefaultModel: "gemini-2.5-flash",
+		},
+	}
+	var saved SetupResult
+	m := newSetupModel(SetupConfig{
+		ConfigPath: "/tmp/test/config.json",
+		Presets:    presets,
+		Save: func(res SetupResult) error {
+			saved = res
+			return nil
+		},
+	})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 28})
+	m = next.(setupModel)
+	if !strings.Contains(m.View().Content, "FREE TIER") || !strings.Contains(m.View().Content, "Choose a provider") {
+		t.Fatalf("setup screen missing preset info:\n%s", m.View().Content)
+	}
+	// Select Gemini -> no base URL typing required!
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(setupModel)
+	if m.step != stepAPIKey {
+		t.Fatalf("expected direct jump to stepAPIKey, got %v", m.step)
+	}
+	for _, r := range "gem-secret-key" {
+		next, _ = m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		m = next.(setupModel)
+	}
+	if strings.Contains(m.View().Content, "gem-secret-key") {
+		t.Fatalf("setup masked input leaked secret key")
+	}
+	// Confirm key -> model picker -> gemini-2.5-flash -> guided -> medium -> saved.
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(setupModel)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // gemini-2.5-flash
+	m = next.(setupModel)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // guided
+	m = next.(setupModel)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // medium
+	m = next.(setupModel)
+	if !m.done || saved.Provider != "openai" || saved.BaseURL != "https://generativelanguage.googleapis.com/v1beta/openai/" || saved.APIKey != "gem-secret-key" || saved.Model != "gemini-2.5-flash" || saved.Mode != "guided" || saved.Effort != "medium" {
+		t.Fatalf("unexpected saved setup result: done=%v saved=%+v", m.done, saved)
+	}
+
+	// Verify logo rows stay uniformly 50 columns wide.
+	for i, row := range logoRows {
+		if len([]rune(row)) != 50 {
+			t.Fatalf("logo row %d width=%d, want 50", i, len([]rune(row)))
 		}
 	}
 }

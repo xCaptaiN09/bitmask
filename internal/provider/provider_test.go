@@ -430,4 +430,10 @@ func TestOpenAICompatGeminiBaseURL(t *testing.T) {
 	if gotPath != "/v1beta/openai/chat/completions" {
 		t.Fatalf("got path %q, want /v1beta/openai/chat/completions", gotPath)
 	}
+	if c := provider.LookupModelCaps("openai", "gemini-2.5-flash"); !c.SupportsStreamOptions || c.SupportsPromptCacheKey || c.ContextWindow != 1_048_576 {
+		t.Fatalf("unexpected gemini-2.5-flash caps: %+v", c)
+	}
+	if c := provider.LookupModelCaps("openai", "deepseek-chat"); !c.SupportsStreamOptions {
+		t.Fatalf("unexpected deepseek-chat caps: %+v", c)
+	}
 }

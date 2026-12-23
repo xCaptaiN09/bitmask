@@ -12,7 +12,8 @@ import (
 func (m Model) View() tea.View {
 	rule := m.styles.rule.Render(strings.Repeat("─", max(m.width, 1)))
 	parts := []string{
-		m.renderStatusBar(),
+		m.renderHeaderLine1(),
+		m.renderHeaderLine2(),
 		rule,
 	}
 
@@ -32,50 +33,71 @@ func (m Model) View() tea.View {
 	v := tea.NewView(strings.Join(parts, "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	v.WindowTitle = "bitmask"
+	v.WindowTitle = "8itmask"
 	return v
 }
 
-func (m Model) renderStatusBar() string {
+func (m Model) renderHeaderLine1() string {
 	s := m.snap
-	cache := s.CacheState
-	if cache == "" {
-		cache = "COLD"
-	}
-	if cache == "WARM" && s.CacheTTLRemainSec > 0 {
-		cache = fmt.Sprintf("WARM %dm%02ds", s.CacheTTLRemainSec/60, s.CacheTTLRemainSec%60)
-	}
-
 	avail := max(m.width-2, 20)
-	left := m.styles.barStrong.Render("bm") +
-		m.styles.barMuted.Render(fmt.Sprintf(" · %s · %s · %s · %s", shortID(s.SessionID), s.Mode, s.Model, s.Effort))
-	right := m.styles.barMuted.Render(fmt.Sprintf("CACHE %s %.0f%% · CTX %s/%s · $%.4f",
-		cache, s.CacheHitRatio*100, fmtTokens(s.LastPromptTokens), fmtTokens(s.ContextWindow), s.CostUSD))
 
+	brand := m.styles.miniBrand
+	modelPill := m.styles.pillModel.Render(s.Model)
+	effortPill := m.styles.pillEffort.Render("effort:" + s.Effort)
+	modePill := m.styles.pillMode.Render(string(s.Mode))
+	sid := m.styles.barMuted.Render(shortID(s.SessionID))
+
+	sp := m.styles.barMuted.Render(" ")
+	left := brand + sp + modelPill + sp + effortPill + sp + modePill
+	if lipgloss.Width(left)+1+lipgloss.Width(sid) > avail {
+		left = brand + sp + modelPill + sp + effortPill
+	}
+	if lipgloss.Width(left)+1+lipgloss.Width(sid) > avail {
+		left = brand + sp + modelPill
+	}
+
+	gap := avail - lipgloss.Width(left) - lipgloss.Width(sid)
+	if gap < 1 {
+		gap = 1
+	}
+	line := left + m.styles.barMuted.Render(strings.Repeat(" ", gap)) + sid
+	return m.styles.bar.Width(m.width).MaxHeight(1).Render(line)
+}
+
+func (m Model) renderHeaderLine2() string {
+	s := m.snap
+	avail := max(m.width-2, 20)
+
+	cacheText := "CACHE COLD 0%"
+	cacheStyle := m.styles.pillCold
+	if s.CacheState == "WARM" {
+		if s.CacheTTLRemainSec > 0 {
+			cacheText = fmt.Sprintf("WARM %dm%02ds %.0f%%", s.CacheTTLRemainSec/60, s.CacheTTLRemainSec%60, s.CacheHitRatio*100)
+		} else {
+			cacheText = fmt.Sprintf("WARM %.0f%%", s.CacheHitRatio*100)
+		}
+		cacheStyle = m.styles.pillWarm
+	}
+
+	dot := m.styles.barMuted.Render(" · ")
+	ctxText := fmt.Sprintf("CTX %s/%s", fmtTokens(s.LastPromptTokens), fmtTokens(s.ContextWindow))
+	ctxBar := m.renderMiniBar(s.LastPromptTokens, s.ContextWindow, 8)
+	cost := m.styles.pillCost.Render(fmt.Sprintf("$%.4f", s.CostUSD))
+
+	left := cacheStyle.Render(cacheText) + dot + m.styles.barMuted.Render(ctxText) + m.styles.barMuted.Render(" ") + ctxBar + dot + cost
+	if lipgloss.Width(left) > avail {
+		left = cacheStyle.Render(cacheText) + dot + m.styles.barMuted.Render(ctxText) + dot + cost
+	}
+
+	right := ""
 	if m.statusNote != "" {
-		right = m.styles.barStrong.Render(m.statusNote) + m.styles.barMuted.Render(" · ") + right
+		right = m.styles.pillSpin.Render(m.statusNote)
 	} else if m.snap.TurnActive {
 		label := "working"
 		if m.activeTool != "" {
 			label = m.activeTool
 		}
-		right = m.styles.barStrong.Render(spinnerFrames[m.spinIdx]+" "+label) + m.styles.barMuted.Render(" · ") + right
-	}
-
-	// Compact progressively on narrow terminals so CACHE, CTX, and $cost never clip.
-	if lipgloss.Width(left)+1+lipgloss.Width(right) > avail {
-		left = m.styles.barStrong.Render("bm") +
-			m.styles.barMuted.Render(fmt.Sprintf(" · %s · %s · %s", shortID(s.SessionID), s.Mode, s.Effort))
-		right = m.styles.barMuted.Render(fmt.Sprintf("%s %.0f%% · %s/%s · $%.4f",
-			cache, s.CacheHitRatio*100, fmtTokens(s.LastPromptTokens), fmtTokens(s.ContextWindow), s.CostUSD))
-		if m.statusNote != "" {
-			right = m.styles.barStrong.Render(m.statusNote) + m.styles.barMuted.Render(" · ") + right
-		} else if m.snap.TurnActive {
-			right = m.styles.barStrong.Render(spinnerFrames[m.spinIdx]) + m.styles.barMuted.Render(" ") + right
-		}
-	}
-	if lipgloss.Width(left)+1+lipgloss.Width(right) > avail {
-		left = m.styles.barStrong.Render("bm") + m.styles.barMuted.Render(" · "+shortID(s.SessionID))
+		right = m.styles.pillSpin.Render(spinnerFrames[m.spinIdx] + " " + label)
 	}
 
 	gap := avail - lipgloss.Width(left) - lipgloss.Width(right)
@@ -84,6 +106,21 @@ func (m Model) renderStatusBar() string {
 	}
 	line := left + m.styles.barMuted.Render(strings.Repeat(" ", gap)) + right
 	return m.styles.bar.Width(m.width).MaxHeight(1).Render(line)
+}
+
+func (m Model) renderMiniBar(used, total, width int) string {
+	if total <= 0 || width <= 0 {
+		return m.styles.ctxEmpty.Render(strings.Repeat("░", width))
+	}
+	filled := (used * width) / total
+	if used > 0 && filled == 0 {
+		filled = 1
+	}
+	if filled > width {
+		filled = width
+	}
+	return m.styles.ctxFill.Render(strings.Repeat("█", filled)) +
+		m.styles.ctxEmpty.Render(strings.Repeat("░", width-filled))
 }
 
 func (m Model) renderPromptBar() string {
@@ -111,9 +148,9 @@ func (m Model) renderSlashHintBar() string {
 	items := make([]string, 0, len(matches))
 	for _, sc := range matches {
 		if sc.hint != "" {
-			items = append(items, sc.name+" "+sc.hint)
+			items = append(items, m.styles.hintCmd.Render(sc.name)+" "+sc.hint)
 		} else {
-			items = append(items, sc.name)
+			items = append(items, m.styles.hintCmd.Render(sc.name))
 		}
 		if len(items) >= 5 {
 			break
@@ -125,7 +162,7 @@ func (m Model) renderSlashHintBar() string {
 func (m Model) renderResumePicker() string {
 	h := m.viewport.Height()
 	lines := make([]string, 0, h)
-	lines = append(lines, m.styles.userLabel.Render("Resume session  (↑/↓ or j/k, enter select, esc cancel)"))
+	lines = append(lines, m.styles.cardTitle.Render("Resume session")+"  "+m.styles.systemNote.Render("(↑/↓ or j/k, enter select, esc cancel)"))
 	lines = append(lines, "")
 	for i, item := range m.resumeItems {
 		title := item.Title
@@ -158,11 +195,15 @@ func (m Model) renderTranscript() string {
 	for _, e := range m.entries {
 		switch e.kind {
 		case entryUser:
-			out = append(out, m.styles.userLabel.Render("you › ")+m.styles.assistant.Width(max(wrapW-6, 10)).Render(e.text))
+			out = append(out, m.styles.userBar.Render("▎ ")+m.styles.userLabel.Render("you › ")+m.styles.userText.Width(max(wrapW-8, 10)).Render(e.text))
 		case entryAssistant:
 			out = append(out, m.renderMarkdown(e.text))
 		case entryTool:
-			out = append(out, m.styles.toolLine.Render(e.text))
+			style := m.styles.toolOK
+			if strings.HasPrefix(e.text, "▸ ") {
+				style = m.styles.toolRun
+			}
+			out = append(out, style.Render(e.text))
 		case entryToolError:
 			out = append(out, m.styles.toolErr.Width(wrapW).Render(e.text))
 		case entryDiff:
@@ -183,16 +224,24 @@ func (m Model) renderTranscript() string {
 func (m Model) renderWelcome() string {
 	s := m.snap
 	wrapW := max(m.width-2, 20)
-	lines := []string{
-		m.styles.mdHeading.Render("bitmask"),
-		m.styles.systemNote.Width(wrapW).Render(fmt.Sprintf("session %s  ·  %s  ·  %s  ·  effort %s", shortID(s.SessionID), s.Mode, s.Model, s.Effort)),
+	var lines []string
+	lines = append(lines, "")
+	if m.width >= 54 {
+		lines = append(lines, m.styles.logo)
+	} else {
+		lines = append(lines, m.styles.miniBrand)
 	}
+	lines = append(lines,
+		m.styles.tagline.Render("token-optimized coding agent  ·  cache-first  ·  pure go"),
+		"",
+		m.styles.systemNote.Width(wrapW).Render(fmt.Sprintf("model %s  ·  effort %s  ·  mode %s  ·  session %s", s.Model, s.Effort, s.Mode, shortID(s.SessionID))),
+	)
 	if s.RepoPath != "" {
-		lines = append(lines, m.styles.systemNote.Width(wrapW).Render("repo "+s.RepoPath))
+		lines = append(lines, m.styles.systemNote.Width(wrapW).Render("repo  "+s.RepoPath))
 	}
 	lines = append(lines,
 		"",
-		m.styles.systemNote.Width(wrapW).Render("enter send  ·  shift+enter newline  ·  tab complete  ·  up/down history  ·  ctrl+c cancel/quit  ·  /help"),
+		m.styles.systemNote.Width(wrapW).Render("enter send · shift+enter newline · tab complete · ↑/↓ history · ctrl+c cancel/quit · /help"),
 	)
 	return strings.Join(lines, "\n")
 }
@@ -226,6 +275,9 @@ func shortID(id string) string {
 }
 
 func fmtTokens(n int) string {
+	if n >= 1_000_000 {
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000.0)
+	}
 	if n >= 1000 {
 		return fmt.Sprintf("%.1fK", float64(n)/1000.0)
 	}

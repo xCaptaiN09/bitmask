@@ -301,17 +301,59 @@ func cmdRun(args []string) error {
 	return runHeadless(cfg, *cont, *resumeID, prompt)
 }
 
+func runInteractiveSetup(cfgPath string) (cancelled bool, err error) {
+	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
+		_, err = config.RunSetup(config.SetupOptions{
+			In:         os.Stdin,
+			Out:        os.Stdout,
+			ConfigPath: cfgPath,
+		})
+		return false, err
+	}
+	src := config.Presets()
+	presets := make([]tui.SetupPreset, len(src))
+	for i, p := range src {
+		presets[i] = tui.SetupPreset{
+			ID:           p.ID,
+			Name:         p.Name,
+			Tag:          p.Tag,
+			Description:  p.Description,
+			Provider:     p.Provider,
+			BaseURL:      p.BaseURL,
+			EnvVar:       p.EnvVar,
+			NoKey:        p.NoKey,
+			NeedsURL:     p.NeedsURL,
+			AskRolling:   p.AskRolling,
+			Models:       p.Models,
+			DefaultModel: p.DefaultModel,
+		}
+	}
+	_, cancelled, err = tui.RunSetup(tui.SetupConfig{
+		ConfigPath: cfgPath,
+		Presets:    presets,
+		Save: func(res tui.SetupResult) error {
+			return config.SaveFile(cfgPath, config.FileConfig{
+				Provider:               res.Provider,
+				BaseURL:                res.BaseURL,
+				APIKey:                 res.APIKey,
+				APIKeyEnv:              res.APIKeyEnv,
+				Model:                  res.Model,
+				Mode:                   res.Mode,
+				Effort:                 res.Effort,
+				UseRollingCacheControl: res.UseRollingCacheControl,
+			})
+		},
+	})
+	return cancelled, err
+}
+
 func cmdSetup(args []string) error {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	cfgPath := fs.String("config", config.DefaultConfigPath(), "config file path")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	_, err := config.RunSetup(config.SetupOptions{
-		In:         os.Stdin,
-		Out:        os.Stdout,
-		ConfigPath: *cfgPath,
-	})
+	_, err := runInteractiveSetup(*cfgPath)
 	return err
 }
 
@@ -321,14 +363,13 @@ func cmdDefault(args []string) error {
 		return err
 	}
 	if len(args) == 0 && config.NeedsSetup(base.ConfigExists) && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) {
-		if _, err := config.RunSetup(config.SetupOptions{
-			In:         os.Stdin,
-			Out:        os.Stdout,
-			ConfigPath: base.ConfigPath,
-		}); err != nil {
+		cancelled, err := runInteractiveSetup(base.ConfigPath)
+		if err != nil {
 			return err
 		}
-		fmt.Println()
+		if cancelled {
+			return nil
+		}
 		base, err = config.Load(base.ConfigPath)
 		if err != nil {
 			return err
@@ -415,14 +456,31 @@ func runTUI(cfg config.Config, cont bool, resumeID string) error {
 		DefaultModel: cfg.Model,
 		RepoPath:     cfg.WorkDir,
 	})
-	_, runErr := tea.NewProgram(m).Run()
+	finalModel, runErr := tea.NewProgram(m).Run()
 
 	_ = client.Shutdown(context.Background())
 	_ = c2sW.Close()
 	cancel()
 	<-srvDone
 	close(events)
-	return runErr
+	if runErr != nil {
+		return runErr
+	}
+	if tm, ok := finalModel.(tui.Model); ok && tm.RequestedSetup {
+		cancelled, err := runInteractiveSetup(cfg.ConfigPath)
+		if err != nil {
+			return err
+		}
+		if cancelled {
+			return nil
+		}
+		nextCfg, err := config.Load(cfg.ConfigPath)
+		if err != nil {
+			return err
+		}
+		return runTUI(nextCfg, false, "")
+	}
+	return nil
 }
 
 func runHeadless(cfg config.Config, cont bool, resumeID, prompt string) error {

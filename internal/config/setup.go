@@ -23,7 +23,7 @@ func NeedsSetup(configExists bool) bool {
 	if configExists {
 		return false
 	}
-	for _, env := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "BITMASK_API_KEY", "BITMASK_BASE_URL"} {
+	for _, env := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "BITMASK_API_KEY", "BITMASK_BASE_URL"} {
 		if strings.TrimSpace(os.Getenv(env)) != "" {
 			return false
 		}

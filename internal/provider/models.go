@@ -99,6 +99,38 @@ var modelCapTable = []modelCapRule{
 		SupportsEffort: true, EffortCacheSafe: false,
 		ContextWindow: 272_000, DefaultMaxTokens: 8192,
 	}},
+	{provider: "openai", prefix: "gpt-4", caps: ModelCaps{
+		Provider: "openai", MinCacheTokens: 1024,
+		SupportsPromptCacheKey: true, SupportsStreamOptions: true,
+		SupportsEffort: false, EffortCacheSafe: false,
+		ContextWindow: 128_000, DefaultMaxTokens: 8192,
+	}},
+	{provider: "openai", prefix: "o4", caps: ModelCaps{
+		Provider: "openai", MinCacheTokens: 1024,
+		SupportsPromptCacheKey: true, SupportsStreamOptions: true,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 200_000, DefaultMaxTokens: 8192,
+	}},
+	// Gemini OpenAI-compatible endpoint requires stream_options.include_usage for streaming token metrics.
+	{provider: "openai", prefix: "gemini-2.5", caps: ModelCaps{
+		Provider: "openai", MinCacheTokens: 1024,
+		SupportsPromptCacheKey: false, SupportsStreamOptions: true,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 1_048_576, DefaultMaxTokens: 8192,
+	}},
+	{provider: "openai", prefix: "gemini-", caps: ModelCaps{
+		Provider: "openai", MinCacheTokens: 1024,
+		SupportsPromptCacheKey: false, SupportsStreamOptions: true,
+		SupportsEffort: false, EffortCacheSafe: false,
+		ContextWindow: 1_048_576, DefaultMaxTokens: 8192,
+	}},
+	// DeepSeek OpenAI-compatible endpoint supports stream_options and prompt_cache_hit_tokens.
+	{provider: "openai", prefix: "deepseek-", caps: ModelCaps{
+		Provider: "openai", MinCacheTokens: 64,
+		SupportsPromptCacheKey: false, SupportsStreamOptions: true,
+		SupportsEffort: false, EffortCacheSafe: false,
+		ContextWindow: 128_000, DefaultMaxTokens: 8192,
+	}},
 }
 
 // LookupModelCaps returns capability metadata for (providerName, model), falling

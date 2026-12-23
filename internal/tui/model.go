@@ -99,6 +99,7 @@ var slashCommands = []slashSpec{
 	{name: "/resume", hint: "[id]", arg: true},
 	{name: "/cost", hint: "token & USD summary"},
 	{name: "/approvals", hint: "[list|clear]", arg: true},
+	{name: "/setup", hint: "provider & key wizard"},
 	{name: "/clear", hint: "clear viewport only"},
 	{name: "/help", hint: "list commands"},
 	{name: "/quit", hint: "exit"},
@@ -146,6 +147,7 @@ type Model struct {
 	resumeOpen      bool
 	resumeItems     []session.SessionMeta
 	resumeIdx       int
+	RequestedSetup  bool
 }
 
 // New constructs a TUI Model wired exclusively to cfg.Client.
@@ -156,8 +158,8 @@ func New(cfg Config) Model {
 	vp.MouseWheelEnabled = true
 
 	ta := textarea.New()
-	ta.Prompt = "› "
-	ta.Placeholder = "Message bitmask or /help"
+	ta.Prompt = "▎ "
+	ta.Placeholder = "Message 8itmask or /help"
 	ta.ShowLineNumbers = false
 	ta.SetWidth(78)
 	ta.SetHeight(3)
@@ -481,10 +483,13 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 	case "/help":
 		m.entries = append(m.entries, transcriptEntry{
 			kind: entryNote,
-			text: "/effort <low|medium|high|max>  /model <id>  /mode <frontier|guided>  /handoff [model]  /new  /resume [id]  /cost  /approvals [list|clear]  /clear  /quit",
+			text: "/effort <low|medium|high|max>  /model <id>  /mode <frontier|guided>  /handoff [model]  /new  /resume [id]  /cost  /approvals [list|clear]  /setup  /clear  /quit",
 		})
 		m.refreshViewport(true)
 		return m, nil
+	case "/setup":
+		m.RequestedSetup = true
+		return m, m.shutdownCmd()
 	case "/clear":
 		m.entries = nil
 		m.streamBuf.Reset()
@@ -647,8 +652,8 @@ func (m *Model) resizeLayout() {
 	if m.pendingApproval != nil || m.pendingConfirm != nil || len(matchingSlash(m.input.Value())) > 0 {
 		promptRows = 1
 	}
-	// status (1) + rule (1) + promptBar (0|1) + rule (1) + textarea (3)
-	vpHeight := m.height - 6 - promptRows
+	// header (2) + rule (1) + promptBar (0|1) + rule (1) + textarea (3)
+	vpHeight := m.height - 7 - promptRows
 	if vpHeight < 3 {
 		vpHeight = 3
 	}
