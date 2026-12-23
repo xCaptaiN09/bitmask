@@ -80,6 +80,30 @@ type protoMsg struct {
 
 type protoClosedMsg struct{}
 
+type spinTickMsg struct{}
+
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+type slashSpec struct {
+	name string
+	hint string
+	arg  bool
+}
+
+var slashCommands = []slashSpec{
+	{name: "/effort", hint: "<low|medium|high|max>", arg: true},
+	{name: "/model", hint: "<id>", arg: true},
+	{name: "/mode", hint: "<frontier|guided>", arg: true},
+	{name: "/handoff", hint: "[model]", arg: true},
+	{name: "/new", hint: "fresh session"},
+	{name: "/resume", hint: "[id]", arg: true},
+	{name: "/cost", hint: "token & USD summary"},
+	{name: "/approvals", hint: "[list|clear]", arg: true},
+	{name: "/clear", hint: "clear viewport only"},
+	{name: "/help", hint: "list commands"},
+	{name: "/quit", hint: "exit"},
+}
+
 type actionResultMsg struct {
 	note        string
 	err         error
@@ -110,6 +134,12 @@ type Model struct {
 	entries         []transcriptEntry
 	streamBuf       strings.Builder
 	thinkingChars   int
+	activeTool      string
+	spinIdx         int
+	spinning        bool
+	history         []string
+	histIdx         int
+	histDraft       string
 	statusNote      string
 	pendingApproval *protocol.ApprovalRequestNotification
 	pendingConfirm  *pendingConfirm
@@ -147,6 +177,7 @@ func New(cfg Config) Model {
 		viewport:     vp,
 		input:        ta,
 		snap:         cfg.InitialSnap,
+		histIdx:      -1,
 	}
 }
 
@@ -156,7 +187,16 @@ func (m Model) Init() tea.Cmd {
 	if m.events != nil {
 		cmds = append(cmds, waitProtoCmd(m.events))
 	}
+	if m.snap.TurnActive {
+		cmds = append(cmds, spinTickCmd())
+	}
 	return tea.Batch(cmds...)
+}
+
+func spinTickCmd() tea.Cmd {
+	return tea.Tick(90*time.Millisecond, func(time.Time) tea.Msg {
+		return spinTickMsg{}
+	})
 }
 
 func waitProtoCmd(ch <-chan protocol.Message) tea.Cmd {
@@ -185,16 +225,34 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshViewport(false)
 		return m, nil
 
+	case spinTickMsg:
+		if !m.snap.TurnActive {
+			m.spinning = false
+			return m, nil
+		}
+		m.spinIdx = (m.spinIdx + 1) % len(spinnerFrames)
+		return m, spinTickCmd()
+
 	case protoClosedMsg:
 		m.statusNote = "engine disconnected"
+		m.spinning = false
 		return m, nil
 
 	case protoMsg:
+		wasActive := m.snap.TurnActive
 		m.handleNotification(msg.msg)
+		var cmds []tea.Cmd
 		if m.events != nil {
-			return m, waitProtoCmd(m.events)
+			cmds = append(cmds, waitProtoCmd(m.events))
 		}
-		return m, nil
+		if m.snap.TurnActive && !wasActive && !m.spinning {
+			m.spinning = true
+			cmds = append(cmds, spinTickCmd())
+		}
+		if len(cmds) == 1 {
+			return m, cmds[0]
+		}
+		return m, tea.Batch(cmds...)
 
 	case actionResultMsg:
 		if msg.clearView {
@@ -347,11 +405,47 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "shift+enter", "alt+enter":
 		m.input.InsertRune('\n')
 		return m, nil
+	case "tab":
+		if completed, ok := completeSlash(m.input.Value()); ok {
+			m.input.SetValue(completed)
+			m.input.CursorEnd()
+			return m, nil
+		}
+		return m, nil
+	case "up":
+		if m.input.Line() == 0 && len(m.history) > 0 {
+			if m.histIdx == -1 {
+				m.histDraft = m.input.Value()
+				m.histIdx = len(m.history) - 1
+			} else if m.histIdx > 0 {
+				m.histIdx--
+			}
+			m.input.SetValue(m.history[m.histIdx])
+			m.input.CursorEnd()
+			return m, nil
+		}
+	case "down":
+		if m.histIdx >= 0 && m.input.Line() == m.input.LineCount()-1 {
+			if m.histIdx < len(m.history)-1 {
+				m.histIdx++
+				m.input.SetValue(m.history[m.histIdx])
+			} else {
+				m.histIdx = -1
+				m.input.SetValue(m.histDraft)
+			}
+			m.input.CursorEnd()
+			return m, nil
+		}
 	case "enter":
 		raw := strings.TrimSpace(m.input.Value())
 		m.input.Reset()
+		m.histIdx = -1
+		m.histDraft = ""
 		if raw == "" {
 			return m, nil
+		}
+		if len(m.history) == 0 || m.history[len(m.history)-1] != raw {
+			m.history = append(m.history, raw)
 		}
 		if strings.HasPrefix(raw, "/") {
 			return m.handleSlashCommand(raw)
@@ -359,13 +453,22 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.entries = append(m.entries, transcriptEntry{kind: entryUser, text: raw})
 		m.streamBuf.Reset()
 		m.thinkingChars = 0
+		m.activeTool = ""
 		m.snap.TurnActive = true
 		m.refreshViewport(true)
+		if !m.spinning {
+			m.spinning = true
+			return m, tea.Batch(m.submitTurnCmd(raw), spinTickCmd())
+		}
 		return m, m.submitTurnCmd(raw)
 	}
 
+	prevSlash := len(matchingSlash(m.input.Value())) > 0
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	if (len(matchingSlash(m.input.Value())) > 0) != prevSlash {
+		m.resizeLayout()
+	}
 	return m, cmd
 }
 
@@ -462,6 +565,7 @@ func (m *Model) handleNotification(msg protocol.Message) {
 		case "tool_use_start":
 			m.flushStreamBuf()
 			m.thinkingChars = 0
+			m.activeTool = sn.ToolName
 			m.entries = append(m.entries, transcriptEntry{kind: entryTool, text: "▸ " + sn.ToolName})
 		}
 		m.refreshViewport(m.viewport.AtBottom())
@@ -472,6 +576,7 @@ func (m *Model) handleNotification(msg protocol.Message) {
 			return
 		}
 		m.flushStreamBuf()
+		m.activeTool = ""
 		kind := entryTool
 		prefix := "✓ "
 		if tr.IsError {
@@ -508,6 +613,8 @@ func (m *Model) handleNotification(msg protocol.Message) {
 		}
 		m.flushStreamBuf()
 		m.thinkingChars = 0
+		m.activeTool = ""
+		m.spinning = false
 		m.snap.TurnActive = false
 		m.snap.Turns = td.Cost.Turns
 		m.snap.CacheState = td.Cost.CacheState
@@ -537,7 +644,7 @@ func (m *Model) flushStreamBuf() {
 
 func (m *Model) resizeLayout() {
 	promptRows := 0
-	if m.pendingApproval != nil || m.pendingConfirm != nil {
+	if m.pendingApproval != nil || m.pendingConfirm != nil || len(matchingSlash(m.input.Value())) > 0 {
 		promptRows = 1
 	}
 	// status (1) + rule (1) + promptBar (0|1) + rule (1) + textarea (3)
@@ -548,6 +655,31 @@ func (m *Model) resizeLayout() {
 	m.viewport.SetWidth(m.width)
 	m.viewport.SetHeight(vpHeight)
 	m.input.SetWidth(max(m.width-2, 10))
+}
+
+func matchingSlash(val string) []slashSpec {
+	if !strings.HasPrefix(val, "/") || strings.ContainsAny(val, " \t\n") {
+		return nil
+	}
+	prefix := strings.ToLower(val)
+	var out []slashSpec
+	for _, sc := range slashCommands {
+		if strings.HasPrefix(sc.name, prefix) {
+			out = append(out, sc)
+		}
+	}
+	return out
+}
+
+func completeSlash(val string) (string, bool) {
+	matches := matchingSlash(val)
+	if len(matches) == 0 {
+		return "", false
+	}
+	if matches[0].arg {
+		return matches[0].name + " ", true
+	}
+	return matches[0].name, true
 }
 
 func (m *Model) refreshViewport(forceBottom bool) {

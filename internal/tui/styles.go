@@ -12,6 +12,11 @@ type styles struct {
 	rule         lipgloss.Style
 	userLabel    lipgloss.Style
 	assistant    lipgloss.Style
+	mdHeading    lipgloss.Style
+	mdBold       lipgloss.Style
+	mdCode       lipgloss.Style
+	mdCodeBlock  lipgloss.Style
+	hintBar      lipgloss.Style
 	thinking     lipgloss.Style
 	toolLine     lipgloss.Style
 	toolErr      lipgloss.Style
@@ -56,6 +61,11 @@ func newStyles(isDark bool) styles {
 		rule:         lipgloss.NewStyle().Foreground(ruleFG),
 		userLabel:    lipgloss.NewStyle().Foreground(strong).Bold(true),
 		assistant:    lipgloss.NewStyle().Foreground(fg),
+		mdHeading:    lipgloss.NewStyle().Foreground(strong).Bold(true),
+		mdBold:       lipgloss.NewStyle().Foreground(strong).Bold(true),
+		mdCode:       lipgloss.NewStyle().Foreground(strong).Background(barBG),
+		mdCodeBlock:  lipgloss.NewStyle().Foreground(silver).Background(barBG).Padding(0, 1),
+		hintBar:      lipgloss.NewStyle().Foreground(muted).Padding(0, 1),
 		thinking:     lipgloss.NewStyle().Foreground(muted).Italic(true),
 		toolLine:     lipgloss.NewStyle().Foreground(silver),
 		toolErr:      lipgloss.NewStyle().Foreground(strong).Underline(true),

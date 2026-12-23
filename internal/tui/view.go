@@ -24,6 +24,8 @@ func (m Model) View() tea.View {
 
 	if bar := m.renderPromptBar(); bar != "" {
 		parts = append(parts, bar)
+	} else if hint := m.renderSlashHintBar(); hint != "" {
+		parts = append(parts, hint)
 	}
 	parts = append(parts, rule, m.input.View())
 
@@ -51,6 +53,12 @@ func (m Model) renderStatusBar() string {
 
 	if m.statusNote != "" {
 		right = m.styles.barStrong.Render(m.statusNote) + m.styles.barMuted.Render(" · ") + right
+	} else if m.snap.TurnActive {
+		label := "working"
+		if m.activeTool != "" {
+			label = m.activeTool
+		}
+		right = m.styles.barStrong.Render(spinnerFrames[m.spinIdx]+" "+label) + m.styles.barMuted.Render(" · ") + right
 	}
 
 	gap := m.width - 2 - lipgloss.Width(left) - lipgloss.Width(right)
@@ -76,6 +84,25 @@ func (m Model) renderPromptBar() string {
 		return m.styles.promptBar.Width(m.width).MaxHeight(1).Render(text)
 	}
 	return ""
+}
+
+func (m Model) renderSlashHintBar() string {
+	matches := matchingSlash(m.input.Value())
+	if len(matches) == 0 {
+		return ""
+	}
+	items := make([]string, 0, len(matches))
+	for _, sc := range matches {
+		if sc.hint != "" {
+			items = append(items, sc.name+" "+sc.hint)
+		} else {
+			items = append(items, sc.name)
+		}
+		if len(items) >= 5 {
+			break
+		}
+	}
+	return m.styles.hintBar.Width(m.width).MaxHeight(1).Render("tab: " + strings.Join(items, "  ·  "))
 }
 
 func (m Model) renderResumePicker() string {
@@ -107,32 +134,49 @@ func (m Model) renderResumePicker() string {
 
 func (m Model) renderTranscript() string {
 	if len(m.entries) == 0 && m.streamBuf.Len() == 0 && m.thinkingChars == 0 {
-		return m.styles.systemNote.Render("ready. type a prompt or /help.")
+		return m.renderWelcome()
 	}
 	var out []string
+	wrapW := max(m.width-2, 20)
 	for _, e := range m.entries {
 		switch e.kind {
 		case entryUser:
-			out = append(out, m.styles.userLabel.Render("you › ")+m.styles.assistant.Render(e.text))
+			out = append(out, m.styles.userLabel.Render("you › ")+m.styles.assistant.Width(max(wrapW-6, 10)).Render(e.text))
 		case entryAssistant:
-			out = append(out, m.styles.assistant.Render(e.text))
+			out = append(out, m.renderMarkdown(e.text))
 		case entryTool:
 			out = append(out, m.styles.toolLine.Render(e.text))
 		case entryToolError:
-			out = append(out, m.styles.toolErr.Render(e.text))
+			out = append(out, m.styles.toolErr.Width(wrapW).Render(e.text))
 		case entryDiff:
 			out = append(out, m.renderDiff(e.text))
 		case entryNote:
-			out = append(out, m.styles.systemNote.Render(e.text))
+			out = append(out, m.styles.systemNote.Width(wrapW).Render(e.text))
 		}
 	}
 	if m.thinkingChars > 0 {
-		out = append(out, m.styles.thinking.Render(fmt.Sprintf("thinking… (%d chars)", m.thinkingChars)))
+		out = append(out, m.styles.thinking.Render(fmt.Sprintf("%s thinking… (%d chars)", spinnerFrames[m.spinIdx], m.thinkingChars)))
 	}
 	if m.streamBuf.Len() > 0 {
-		out = append(out, m.styles.assistant.Render(m.streamBuf.String()))
+		out = append(out, m.renderMarkdown(m.streamBuf.String()))
 	}
 	return strings.Join(out, "\n\n")
+}
+
+func (m Model) renderWelcome() string {
+	s := m.snap
+	lines := []string{
+		m.styles.mdHeading.Render("bitmask"),
+		m.styles.systemNote.Render(fmt.Sprintf("session %s  ·  %s  ·  %s  ·  effort %s", shortID(s.SessionID), s.Mode, s.Model, s.Effort)),
+	}
+	if s.RepoPath != "" {
+		lines = append(lines, m.styles.systemNote.Render("repo "+s.RepoPath))
+	}
+	lines = append(lines,
+		"",
+		m.styles.systemNote.Render("enter send  ·  shift+enter newline  ·  tab complete  ·  up/down history  ·  ctrl+c cancel/quit  ·  /help"),
+	)
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) renderDiff(diff string) string {

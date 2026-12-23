@@ -105,6 +105,12 @@ func runCmd(m Model, cmd tea.Cmd) Model {
 	if msg == nil {
 		return m
 	}
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, sub := range batch {
+			m = runCmd(m, sub)
+		}
+		return m
+	}
 	next, _ := m.Update(msg)
 	return next.(Model)
 }
@@ -280,8 +286,77 @@ func TestTUIApprovalConfirmResumeSlashAndCtrlC(t *testing.T) {
 	m = typeText(m, "/clear")
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(Model)
-	if !strings.Contains(m.View().Content, "ready. type a prompt") {
-		t.Fatalf("expected cleared viewport placeholder:\n%s", m.View().Content)
+	if !strings.Contains(m.View().Content, "enter send") {
+		t.Fatalf("expected cleared welcome view:\n%s", m.View().Content)
+	}
+}
+
+func TestTUIMarkdownAutocompleteHistoryAndSpinner(t *testing.T) {
+	fc := &fakeClient{}
+	m := New(Config{
+		Client: fc,
+		InitialSnap: protocol.SessionSnapshot{
+			SessionID: "20261223T060000Z-abcdef01",
+			Mode:      session.ModeGuided,
+			Model:     "claude-sonnet-5-5",
+			Effort:    "medium",
+			RepoPath:  "/home/dev/bitmask",
+		},
+	})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m = next.(Model)
+
+	// Welcome banner shows repo and key hints.
+	if !strings.Contains(m.View().Content, "repo /home/dev/bitmask") || !strings.Contains(m.View().Content, "tab complete") {
+		t.Fatalf("welcome banner incomplete:\n%s", m.View().Content)
+	}
+
+	// Slash hint strip + tab completion.
+	m = typeText(m, "/ef")
+	if !strings.Contains(m.View().Content, "tab: /effort") {
+		t.Fatalf("expected slash hint strip:\n%s", m.View().Content)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = next.(Model)
+	if m.input.Value() != "/effort " {
+		t.Fatalf("expected tab completion '/effort ', got %q", m.input.Value())
+	}
+	m.input.Reset()
+
+	// Prompt history via up/down.
+	m = typeText(m, "first prompt")
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	m = next.(Model)
+	if m.input.Value() != "first prompt" {
+		t.Fatalf("expected history recall 'first prompt', got %q", m.input.Value())
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m = next.(Model)
+	if m.input.Value() != "" {
+		t.Fatalf("expected draft restored to empty, got %q", m.input.Value())
+	}
+
+	// Spinner advances while TurnActive and stops on turn_done.
+	prevIdx := m.spinIdx
+	next, tickCmd := m.Update(spinTickMsg{})
+	m = next.(Model)
+	wantIdx := (prevIdx + 1) % len(spinnerFrames)
+	if tickCmd == nil || m.spinIdx != wantIdx || !strings.Contains(m.View().Content, spinnerFrames[wantIdx]) {
+		t.Fatalf("expected active spinner frame %s (idx %d), got idx=%d tick=%v view=\n%s", spinnerFrames[wantIdx], wantIdx, m.spinIdx, tickCmd != nil, m.View().Content)
+	}
+	m = pushProto(t, m, protocol.NotifyStream, protocol.StreamNotification{Type: "text_delta", Text: "# Title\n**bold** and `code`\n```go\nfmt.Println(1)"})
+	content := m.View().Content
+	for _, want := range []string{"Title", "bold", "code", "── go", "fmt.Println(1)"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("markdown view missing %q:\n%s", want, content)
+		}
+	}
+	m = pushProto(t, m, protocol.NotifyTurnDone, protocol.TurnDoneNotification{})
+	_, idleTick := m.Update(spinTickMsg{})
+	if idleTick != nil {
+		t.Fatal("expected spinner to stop ticking when idle")
 	}
 }
 
