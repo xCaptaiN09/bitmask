@@ -17,11 +17,18 @@ type ModelInfo struct {
 	Description   string
 	ContextWindow int
 	DefaultEffort string
+	Efforts       []EffortLevel // live per-model reasoning levels, nil when unknown
 	Recommended   bool
 	Available     bool
 	QuotaFraction float64 // -1 when unknown
 	QuotaReset    string
 	LockedNote    string
+}
+
+// EffortLevel is one reasoning effort the plan/model actually supports.
+type EffortLevel struct {
+	ID          string
+	Description string
 }
 
 // ModelCataloger is implemented by providers that can list the models the
@@ -77,6 +84,10 @@ type codexCatalogModel struct {
 	Priority      int    `json:"priority"`
 	ContextWindow int    `json:"context_window"`
 	DefaultEffort string `json:"default_reasoning_level"`
+	SupportedReasoningLevels []struct {
+		Effort      string `json:"effort"`
+		Description string `json:"description"`
+	} `json:"supported_reasoning_levels"`
 }
 
 type codexCatalogResponse struct {
@@ -100,12 +111,19 @@ func (c *CodexClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 		if m.Visibility == "hide" || m.Slug == "" {
 			continue
 		}
+		var efforts []EffortLevel
+		for _, lv := range m.SupportedReasoningLevels {
+			if lv.Effort != "" {
+				efforts = append(efforts, EffortLevel{ID: lv.Effort, Description: lv.Description})
+			}
+		}
 		out = append(out, ModelInfo{
 			ID:            m.Slug,
 			DisplayName:   m.DisplayName,
 			Description:   m.Description,
 			ContextWindow: m.ContextWindow,
 			DefaultEffort: m.DefaultEffort,
+			Efforts:       efforts,
 			Available:     true,
 			QuotaFraction: -1,
 		})

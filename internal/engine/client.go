@@ -279,6 +279,52 @@ func (c *Client) ListModels(ctx context.Context) (protocol.ModelsListResult, err
 	return out, err
 }
 
+func (c *Client) ListEfforts(ctx context.Context) (protocol.EffortsListResult, error) {
+	var out protocol.EffortsListResult
+	err := c.Call(ctx, protocol.MethodEffortsList, nil, &out)
+	return out, err
+}
+
+func (c *Client) ListProviders(ctx context.Context) (protocol.ProvidersListResult, error) {
+	var out protocol.ProvidersListResult
+	err := c.Call(ctx, protocol.MethodProviderList, nil, &out)
+	return out, err
+}
+
+func (c *Client) SwitchProvider(ctx context.Context, id string) (protocol.ProviderSetResult, error) {
+	var out protocol.ProviderSetResult
+	err := c.Call(ctx, protocol.MethodProviderSet, protocol.ProviderSetParams{Provider: id}, &out)
+	return out, err
+}
+
+func (c *Client) SetPermissions(ctx context.Context, level string) (protocol.PermissionsSetResult, error) {
+	var out protocol.PermissionsSetResult
+	err := c.Call(ctx, protocol.MethodPermissionsSet, protocol.PermissionsSetParams{Level: level}, &out)
+	return out, err
+}
+
+func (c *Client) Trace(ctx context.Context) (protocol.TraceResult, error) {
+	var out protocol.TraceResult
+	err := c.Call(ctx, protocol.MethodSessionTrace, nil, &out)
+	return out, err
+}
+
+func (c *Client) Ps(ctx context.Context, id string) (protocol.PsResult, error) {
+	var out protocol.PsResult
+	err := c.Call(ctx, protocol.MethodSessionPs, protocol.PsParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) Diff(ctx context.Context, id string) (protocol.DiffResult, error) {
+	var out protocol.DiffResult
+	err := c.Call(ctx, protocol.MethodSessionDiff, protocol.DiffParams{ID: id}, &out)
+	return out, err
+}
+
+func (c *Client) Login(ctx context.Context, provider string) error {
+	return c.Call(ctx, protocol.MethodAuthLogin, protocol.LoginParams{Provider: provider}, nil)
+}
+
 func (c *Client) Status(ctx context.Context) (protocol.StatusResult, error) {
 	var out protocol.StatusResult
 	err := c.Call(ctx, protocol.MethodStatusGet, nil, &out)

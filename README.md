@@ -54,18 +54,25 @@ bitmask sessions               # list saved sessions
 bitmask update                 # self-update from GitHub releases
 ```
 
-Inside the TUI:
+Inside the TUI — everything is arrow-key driven. Type `/` for the command
+palette, or run a command bare to open its picker: ↑/↓ move, ←/→ page,
+enter selects, esc backs out. No typing required for options.
 
-- `@path/to/file` attaches a file (or image) to your message
-- `!command` runs a shell command directly; output joins the conversation
-- `/undo` reverts the last turn's file changes (git shadow checkpoints, your branches untouched)
-- `/fork` branches the session from the current state
-- `/handoff` compacts via a deterministic state packet — zero LLM cost
-- `/cost` shows spend, cache-hit ratio, and the break-even ledger (cache savings vs keepalive spend)
-- `/sandbox workspace-write` confines bash writes to the repo (Linux Landlock)
-- `/init` generates an `AGENTS.md`; bitmask loads it (and `CLAUDE.md`) at session start
-- `/export` writes a markdown transcript
-- `/model`, `/effort`, `/mode`, `/resume`, `/approvals`, `/mcp`, `/setup`, `/help`
+- `/model` — live model list from your actual plan (Codex catalog, Antigravity
+  quota catalog, Gemini/OpenAI/Anthropic `/models`); locked models shown, not hidden
+- `/effort` — live reasoning levels for the active model (catalog `supported_reasoning_levels`)
+- `/provider` — switch between configured API keys and subscription logins
+- `/login` — sign in to ChatGPT/Codex or Antigravity without leaving the TUI
+- `/permissions` — `approval` (ask first) · `auto` (safe commands silent, risky ask) · `full` (no prompts)
+- `/thinking` — show or hide streamed reasoning text
+- `/resume` — pick a saved session; `/new`, `/fork`, `/handoff` (`/compact`) manage threads
+- `/status` — account, plan, usage, context, cache, permissions, sandbox
+- `/trace` — steps, tool events, payload sizes, timings · `/ps [id|last]` — shell history + full output · `/diff [id]` — full file diffs
+- `/undo` — revert the last turn's file changes (git shadow checkpoints, your branches untouched)
+- `/sandbox` — `off` · `workspace-write` · `read-only` (Linux Landlock)
+- `/cost` — spend, cache-hit ratio, break-even ledger · `/approvals` — cached bash approvals
+- `/attach <path>` — stage a file/image for the next prompt · `@path` inline · `!command` direct shell
+- `/init`, `/export`, `/mcp`, `/setup`, `/clear`, `/help`, `/exit` (prints resume id)
 
 The model can delegate via `invoke`: **scout** (read-only exploration on a cheap model) and **task** (autonomous subtask with its own session and rolled-up cost).
 

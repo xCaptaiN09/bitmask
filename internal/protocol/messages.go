@@ -42,6 +42,14 @@ const (
 	MethodSessionFork     = "session.fork"
 	MethodMCPList         = "mcp.list"
 	MethodModelsList      = "models.list"
+	MethodEffortsList     = "efforts.list"
+	MethodProviderList    = "provider.list"
+	MethodProviderSet     = "provider.set"
+	MethodPermissionsSet  = "permissions.set"
+	MethodSessionTrace    = "session.trace"
+	MethodSessionPs       = "session.ps"
+	MethodSessionDiff     = "session.diff"
+	MethodAuthLogin       = "auth.login"
 	MethodStatusGet       = "status.get"
 	MethodShutdown        = "shutdown"
 )
@@ -306,16 +314,127 @@ type MCPListResult struct {
 
 // ModelInfo describes one model the active provider/plan offers.
 type ModelInfo struct {
-	ID            string  `json:"id"`
-	DisplayName   string  `json:"display_name,omitempty"`
-	Description   string  `json:"description,omitempty"`
-	ContextWindow int     `json:"context_window,omitempty"`
-	DefaultEffort string  `json:"default_effort,omitempty"`
-	Recommended   bool    `json:"recommended,omitempty"`
-	Available     bool    `json:"available"`
-	QuotaFraction float64 `json:"quota_fraction"` // -1 = unknown
-	QuotaReset    string  `json:"quota_reset,omitempty"`
-	LockedNote    string  `json:"locked_note,omitempty"`
+	ID            string        `json:"id"`
+	DisplayName   string        `json:"display_name,omitempty"`
+	Description   string        `json:"description,omitempty"`
+	ContextWindow int           `json:"context_window,omitempty"`
+	DefaultEffort string        `json:"default_effort,omitempty"`
+	Efforts       []EffortLevel `json:"efforts,omitempty"`
+	Recommended   bool          `json:"recommended,omitempty"`
+	Available     bool          `json:"available"`
+	QuotaFraction float64       `json:"quota_fraction"` // -1 = unknown
+	QuotaReset    string        `json:"quota_reset,omitempty"`
+	LockedNote    string        `json:"locked_note,omitempty"`
+}
+
+// EffortLevel is one reasoning effort supported by the active model/plan.
+type EffortLevel struct {
+	ID          string `json:"id"`
+	Description string `json:"description,omitempty"`
+	Default     bool   `json:"default,omitempty"`
+}
+
+// EffortsListResult returns the live reasoning levels for the active model.
+type EffortsListResult struct {
+	Model   string        `json:"model"`
+	Source  string        `json:"source"` // "live" | "preset"
+	Current string        `json:"current"`
+	Efforts []EffortLevel `json:"efforts"`
+	Note    string        `json:"note,omitempty"`
+}
+
+// ProviderEntry describes one selectable provider and its readiness.
+type ProviderEntry struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Tag     string `json:"tag,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	Active  bool   `json:"active,omitempty"`
+	Ready   bool   `json:"ready"`
+	Note    string `json:"note,omitempty"`
+}
+
+// ProvidersListResult lists configured/available providers for the picker.
+type ProvidersListResult struct {
+	Active    string          `json:"active"`
+	Providers []ProviderEntry `json:"providers"`
+}
+
+// ProviderSetParams switches the active provider (starts a fresh session).
+type ProviderSetParams struct {
+	Provider string `json:"provider"`
+}
+
+// ProviderSetResult reports the new session after a provider switch.
+type ProviderSetResult struct {
+	Snapshot SessionSnapshot `json:"snapshot"`
+	Note     string          `json:"note,omitempty"`
+}
+
+// PermissionsSetParams selects the session tool-permission level.
+type PermissionsSetParams struct {
+	Level string `json:"level"` // approval | auto | full
+}
+
+// PermissionsSetResult reports the applied permission level.
+type PermissionsSetResult struct {
+	Level string `json:"level"`
+	Note  string `json:"note,omitempty"`
+}
+
+// TraceEntry is one step in the session execution trace.
+type TraceEntry struct {
+	Seq        int64  `json:"seq"`
+	Time       string `json:"time,omitempty"`
+	Kind       string `json:"kind"`
+	Detail     string `json:"detail,omitempty"`
+	Bytes      int    `json:"bytes,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+}
+
+// TraceResult returns the ordered execution trace of the active session.
+type TraceResult struct {
+	Entries []TraceEntry `json:"entries"`
+}
+
+// PsParams selects one shell execution by tool-use ID (empty = list all).
+type PsParams struct {
+	ID string `json:"id,omitempty"`
+}
+
+// PsEntry describes one bash execution recorded in the session.
+type PsEntry struct {
+	ID        string `json:"id"`
+	Command   string `json:"command"`
+	ExitCode  *int   `json:"exit_code,omitempty"`
+	IsError   bool   `json:"is_error,omitempty"`
+	Bytes     int    `json:"bytes"`
+	SpillPath string `json:"spill_path,omitempty"`
+	Time      string `json:"time,omitempty"`
+	Output    string `json:"output,omitempty"`
+}
+
+// PsResult lists shell executions or returns one full output.
+type PsResult struct {
+	Commands []PsEntry `json:"commands,omitempty"`
+	Entry    *PsEntry  `json:"entry,omitempty"`
+}
+
+// DiffParams selects a file-tool diff by tool-use ID (empty = latest).
+type DiffParams struct {
+	ID string `json:"id,omitempty"`
+}
+
+// DiffResult returns one recorded unified diff.
+type DiffResult struct {
+	ID   string `json:"id"`
+	Path string `json:"path,omitempty"`
+	Diff string `json:"diff"`
+}
+
+// LoginParams starts an async browser OAuth login for a subscription provider.
+type LoginParams struct {
+	Provider string `json:"provider"`
 }
 
 // ModelsListResult returns the live catalog or the static preset fallback.
@@ -337,6 +456,7 @@ type StatusResult struct {
 	PlanUntil       string          `json:"plan_until,omitempty"`
 	ProjectID       string          `json:"project_id,omitempty"`
 	Sandbox         string          `json:"sandbox"`
+	Permissions     string          `json:"permissions"`
 	Checkpoints     bool            `json:"checkpoints"`
 	CheckpointCount int             `json:"checkpoint_count"`
 	CachedApprovals int             `json:"cached_approvals"`

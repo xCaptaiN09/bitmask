@@ -234,14 +234,16 @@ func ModelsFor(cfg Config) []string {
 	return fallback
 }
 
-// ValidateEffort checks that effort is one of low, medium, high, or max.
+// ValidateEffort checks that effort is a known reasoning level. The live
+// plan catalog is the source of truth for which levels a model accepts;
+// this set is the union across providers (codex adds minimal/xhigh).
 func ValidateEffort(effort string) (string, error) {
 	e := strings.ToLower(strings.TrimSpace(effort))
 	switch e {
-	case "low", "medium", "high", "max":
+	case "minimal", "low", "medium", "high", "xhigh", "max":
 		return e, nil
 	default:
-		return "", fmt.Errorf("invalid effort %q (expected low, medium, high, or max)", effort)
+		return "", fmt.Errorf("invalid effort %q (expected minimal, low, medium, high, xhigh, or max)", effort)
 	}
 }
 

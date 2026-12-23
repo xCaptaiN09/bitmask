@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -71,11 +72,18 @@ type Engine struct {
 	registry    *tools.Registry
 	ckpt        *checkpoint.Manager
 	mcpMgr      *mcp.Manager
+	permGate    *permissionGate
 	turnCancel  context.CancelFunc
 	turnActive  bool
 	turnWG      sync.WaitGroup
 	closeCtx    context.Context
 	closeCancel context.CancelFunc
+
+	catalogMu    sync.Mutex
+	catalogCache []provider.ModelInfo
+	catalogProv  string
+	catalogAt    time.Time
+	loginBusy    atomic.Bool
 }
 
 // New constructs an Engine without starting a session yet.
@@ -146,8 +154,9 @@ func New(opts Options) (*Engine, error) {
 		e.approver = tools.AutoApprover{}
 	default:
 		ca := tools.NewDecisionApprover(e.requestApproval)
-		e.approver = ca
 		e.cachedApprover = ca
+		e.permGate = &permissionGate{level: "approval", inner: ca}
+		e.approver = e.permGate
 	}
 
 	return e, nil
@@ -416,9 +425,12 @@ func (e *Engine) ListSessions(repoPath string) ([]session.SessionMeta, error) {
 // SetEffort updates the session-scoped reasoning effort, warning before applying
 // an unsafe change on a thread with prior turns.
 func (e *Engine) SetEffort(effort string, confirm bool) (protocol.EffortSetResult, error) {
-	valid, err := config.ValidateEffort(effort)
-	if err != nil {
-		return protocol.EffortSetResult{}, err
+	valid := strings.ToLower(strings.TrimSpace(effort))
+	e.mu.Lock()
+	model := e.activeModel
+	e.mu.Unlock()
+	if !e.effortAllowed(model, valid) {
+		return protocol.EffortSetResult{}, fmt.Errorf("invalid effort %q for %s (pick from /effort — levels come from your plan)", effort, model)
 	}
 
 	e.mu.Lock()

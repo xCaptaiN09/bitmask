@@ -30,6 +30,11 @@ type fakeClient struct {
 	exportPath    string
 	undoCalls     int
 	sandboxMode   string
+	switchedProvider string
+	permsSet      string
+	psID          string
+	diffID        string
+	loginProvider string
 }
 
 func (f *fakeClient) StartSession(context.Context, protocol.SessionStartParams) (protocol.SessionSnapshot, error) {
@@ -134,6 +139,63 @@ func (f *fakeClient) ListModels(context.Context) (protocol.ModelsListResult, err
 			{ID: "claude-opus-5-5-disabled", DisplayName: "Claude Opus 5.5", Available: false, QuotaFraction: 0, LockedNote: "not in your plan"},
 		},
 	}, nil
+}
+func (f *fakeClient) ListEfforts(context.Context) (protocol.EffortsListResult, error) {
+	return protocol.EffortsListResult{
+		Model:   "gpt-6-astra",
+		Source:  "live",
+		Current: "medium",
+		Efforts: []protocol.EffortLevel{
+			{ID: "low", Description: "fast replies"},
+			{ID: "medium", Description: "balanced", Default: true},
+			{ID: "high", Description: "deep reasoning"},
+		},
+	}, nil
+}
+func (f *fakeClient) ListProviders(context.Context) (protocol.ProvidersListResult, error) {
+	return protocol.ProvidersListResult{
+		Active: "codex",
+		Providers: []protocol.ProviderEntry{
+			{ID: "codex", Name: "ChatGPT / Codex", Tag: "SUBSCRIPTION", Active: true, Ready: true, Detail: "dev@example.com"},
+			{ID: "gemini", Name: "Gemini", Tag: "FREE TIER", Ready: true, Detail: "$GEMINI_API_KEY"},
+			{ID: "anthropic", Name: "Anthropic", Ready: false, Note: "no key — /setup"},
+		},
+	}, nil
+}
+func (f *fakeClient) SwitchProvider(_ context.Context, id string) (protocol.ProviderSetResult, error) {
+	f.switchedProvider = id
+	return protocol.ProviderSetResult{
+		Snapshot: protocol.SessionSnapshot{SessionID: "20261223T070000Z-prov0001", Provider: id, Mode: session.ModeGuided, Model: "gemini-2.5-flash", Effort: "medium"},
+		Note:     "session-scoped switch",
+	}, nil
+}
+func (f *fakeClient) SetPermissions(_ context.Context, level string) (protocol.PermissionsSetResult, error) {
+	f.permsSet = level
+	return protocol.PermissionsSetResult{Level: level, Note: "applied"}, nil
+}
+func (f *fakeClient) Trace(context.Context) (protocol.TraceResult, error) {
+	return protocol.TraceResult{Entries: []protocol.TraceEntry{
+		{Seq: 0, Time: "06:00:00", Kind: "session", Detail: "codex · gpt-6-astra · guided", Bytes: 1200},
+		{Seq: 1, Time: "06:00:05", Kind: "user", Detail: "fix the bug", Bytes: 80, DurationMS: 5000},
+		{Seq: 2, Time: "06:00:09", Kind: "tool", Detail: "bash exit=0", Bytes: 400, DurationMS: 4000},
+	}}, nil
+}
+func (f *fakeClient) Ps(_ context.Context, id string) (protocol.PsResult, error) {
+	f.psID = id
+	if id != "" {
+		exit := 0
+		return protocol.PsResult{Entry: &protocol.PsEntry{ID: "tu-1", Command: "go test ./...", ExitCode: &exit, Bytes: 12, Output: "ok  \tbitmask\t0.2s"}}, nil
+	}
+	exit := 0
+	return protocol.PsResult{Commands: []protocol.PsEntry{{ID: "tu-1", Command: "go test ./...", ExitCode: &exit, Bytes: 12, Time: "06:00:09"}}}, nil
+}
+func (f *fakeClient) Diff(_ context.Context, id string) (protocol.DiffResult, error) {
+	f.diffID = id
+	return protocol.DiffResult{ID: "tu-2", Path: "main.go", Diff: "--- a/main.go\n+++ b/main.go\n@@ -1,1 +1,1 @@\n-old\n+new"}, nil
+}
+func (f *fakeClient) Login(_ context.Context, provider string) error {
+	f.loginProvider = provider
+	return nil
 }
 func (f *fakeClient) Status(context.Context) (protocol.StatusResult, error) {
 	return protocol.StatusResult{
@@ -374,8 +436,8 @@ func TestTUIMarkdownAutocompleteHistoryAndSpinner(t *testing.T) {
 	}
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(Model)
-	if m.input.Value() != "/effort " {
-		t.Fatalf("expected tab completion '/effort ', got %q", m.input.Value())
+	if m.input.Value() != "/effort" {
+		t.Fatalf("expected tab completion '/effort', got %q", m.input.Value())
 	}
 	m.input.Reset()
 
@@ -556,13 +618,30 @@ func TestSlashPaletteNavigateSelectAndDismiss(t *testing.T) {
 	if !strings.Contains(view, "tab:") || !strings.Contains(view, "/model") || !strings.Contains(view, "/status") {
 		t.Fatalf("palette missing entries:\n%s", view)
 	}
-	// Down moves selection to /effort; enter on an arg command completes it.
+	// Down moves selection to /effort; enter opens its live picker (no typing).
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(Model)
 	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = runCmd(next.(Model), cmd)
-	if m.input.Value() != "/effort " {
-		t.Fatalf("expected palette enter to complete '/effort ', got %q", m.input.Value())
+	if m.picker == nil || m.picker.kind != pickerEffort {
+		t.Fatalf("expected effort picker to open, got %+v", m.picker)
+	}
+	if !strings.Contains(m.View().Content, "deep reasoning") {
+		t.Fatalf("effort picker missing live levels:\n%s", m.View().Content)
+	}
+	// Esc backs out of the picker.
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m = next.(Model)
+	if m.picker != nil {
+		t.Fatal("esc should close the picker")
+	}
+	// Tab still completes arg commands for power users.
+	m.input.Reset()
+	m = typeText(m, "/att")
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = next.(Model)
+	if m.input.Value() != "/attach " {
+		t.Fatalf("expected tab completion '/attach ', got %q", m.input.Value())
 	}
 	// Esc dismisses the palette while typing a prefix.
 	m.input.Reset()
@@ -593,12 +672,16 @@ func TestModelPickerListsPlanModelsAndSelects(t *testing.T) {
 	m = typeText(m, "/model")
 	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = runCmd(next.(Model), cmd)
-	if !m.modelOpen {
+	if m.picker == nil || m.picker.kind != pickerModels {
 		t.Fatal("bare /model should open the plan picker")
 	}
 	view := m.View().Content
 	if !strings.Contains(view, "GPT-6-Astra") || !strings.Contains(view, "locked") || !strings.Contains(view, "●") {
 		t.Fatalf("picker missing models/locked/current marker:\n%s", view)
+	}
+	// Picker lives at the bottom: the transcript/welcome stays visible above it.
+	if !strings.Contains(view, "cache-first coding agent") {
+		t.Fatalf("model picker should not replace the transcript:\n%s", view)
 	}
 	// Move to gpt-5.6-luna and select it.
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
@@ -608,7 +691,7 @@ func TestModelPickerListsPlanModelsAndSelects(t *testing.T) {
 	if fc.modelSet != "gpt-5.6-luna" {
 		t.Fatalf("expected model set to gpt-5.6-luna, got %q", fc.modelSet)
 	}
-	if m.modelOpen {
+	if m.picker != nil {
 		t.Fatal("picker should close after selection")
 	}
 }
@@ -626,5 +709,191 @@ func TestStatusCommandShowsAccountPlanAndUsage(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Fatalf("status output missing %q:\n%s", want, view)
 		}
+	}
+}
+
+func TestSlashPaletteScrollsThroughAllCommands(t *testing.T) {
+	m := New(Config{Client: &fakeClient{}})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m = next.(Model)
+	m = typeText(m, "/")
+
+	total := len(matchingSlash("/"))
+	if total <= m.pickerMaxRows() {
+		t.Fatalf("test needs more commands than the window: %d <= %d", total, m.pickerMaxRows())
+	}
+	// Initially the tail is hidden and a "more" indicator is shown.
+	view := m.View().Content
+	if !strings.Contains(view, "↓") || !strings.Contains(view, "more") {
+		t.Fatalf("expected scroll-down indicator:\n%s", view)
+	}
+	if strings.Contains(view, "/exit") {
+		t.Fatalf("tail command should be off-screen initially:\n%s", view)
+	}
+	// End jumps to the last command; the window scrolls and shows an up indicator.
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnd})
+	m = next.(Model)
+	view = m.View().Content
+	if !strings.Contains(view, "/exit") || !strings.Contains(view, "↑") {
+		t.Fatalf("end should scroll to /exit with up indicator:\n%s", view)
+	}
+	if m.slashIdx != total-1 {
+		t.Fatalf("expected selection at last command, got %d/%d", m.slashIdx, total-1)
+	}
+	// Stepping down past the window edge keeps the selection visible.
+	m.slashIdx = 0
+	m.slashTop = 0
+	for i := 0; i < m.pickerMaxRows()+3; i++ {
+		next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+		m = next.(Model)
+	}
+	if m.slashTop == 0 {
+		t.Fatal("window should scroll once selection passes the visible rows")
+	}
+	view = m.View().Content
+	sel := matchingSlash("/")[m.slashIdx].name
+	if !strings.Contains(view, sel) {
+		t.Fatalf("selected command %s not visible after scrolling:\n%s", sel, view)
+	}
+}
+
+func TestEffortProviderPermissionsPickersSelectWithoutTyping(t *testing.T) {
+	fc := &fakeClient{}
+	m := New(Config{Client: fc, InitialSnap: protocol.SessionSnapshot{
+		SessionID: "20261223T060000Z-abcdef01", Mode: session.ModeGuided, Model: "gpt-6-astra", Effort: "medium", Provider: "codex",
+	}})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+
+	// /effort -> live levels -> down to high -> enter applies.
+	m = typeText(m, "/effort")
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if m.picker == nil || m.picker.kind != pickerEffort {
+		t.Fatal("expected effort picker")
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown}) // medium -> high
+	m = next.(Model)
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if fc.effortSet != "high" {
+		t.Fatalf("expected effort high, got %q", fc.effortSet)
+	}
+	// Dismiss the mid-thread cache-bust confirmation before the next command.
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'n', Text: "n"})
+	m = next.(Model)
+
+	// /provider -> gemini row -> enter switches.
+	m = typeText(m, "/provider")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if m.picker == nil || m.picker.kind != pickerProviders {
+		t.Fatal("expected provider picker")
+	}
+	if !strings.Contains(m.View().Content, "Gemini") {
+		t.Fatalf("provider picker missing entries:\n%s", m.View().Content)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown}) // codex -> gemini
+	m = next.(Model)
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if fc.switchedProvider != "gemini" {
+		t.Fatalf("expected switch to gemini, got %q", fc.switchedProvider)
+	}
+	if m.snap.Provider != "gemini" {
+		t.Fatalf("snapshot provider not updated: %q", m.snap.Provider)
+	}
+
+	// /permissions -> auto -> enter applies.
+	m = typeText(m, "/permissions")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if m.picker == nil || m.picker.kind != pickerPermissions {
+		t.Fatal("expected permissions picker")
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown}) // approval -> auto
+	m = next.(Model)
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if fc.permsSet != "auto" || m.permissions != "auto" {
+		t.Fatalf("expected permissions auto, got %q / %q", fc.permsSet, m.permissions)
+	}
+
+	// /login -> antigravity -> enter starts async sign-in.
+	m = typeText(m, "/login")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if m.picker == nil || m.picker.kind != pickerLogin {
+		t.Fatal("expected login picker")
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m = next.(Model)
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if fc.loginProvider != "antigravity" {
+		t.Fatalf("expected login antigravity, got %q", fc.loginProvider)
+	}
+}
+
+func TestThinkingToggleStreamsReasoningText(t *testing.T) {
+	m := New(Config{Client: &fakeClient{}})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+
+	m = typeText(m, "/thinking on")
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if !m.showThinking {
+		t.Fatal("expected thinking on")
+	}
+	m = pushProto(t, m, protocol.NotifyStream, protocol.StreamNotification{Type: "thinking_delta", Thinking: "inspect the failing test"})
+	m = pushProto(t, m, protocol.NotifyStream, protocol.StreamNotification{Type: "text_delta", Text: "done"})
+	view := m.View().Content
+	if !strings.Contains(view, "inspect the failing test") {
+		t.Fatalf("reasoning text should be visible with /thinking on:\n%s", view)
+	}
+
+	m = typeText(m, "/thinking off")
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	m = pushProto(t, m, protocol.NotifyStream, protocol.StreamNotification{Type: "thinking_delta", Thinking: "hidden reasoning"})
+	m = pushProto(t, m, protocol.NotifyStream, protocol.StreamNotification{Type: "text_delta", Text: "ok"})
+	if strings.Contains(m.View().Content, "hidden reasoning") {
+		t.Fatalf("reasoning text should be hidden with /thinking off:\n%s", m.View().Content)
+	}
+}
+
+func TestTracePsDiffCommandsRender(t *testing.T) {
+	fc := &fakeClient{}
+	m := New(Config{Client: fc})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	m = next.(Model)
+
+	m = typeText(m, "/trace")
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if !strings.Contains(m.View().Content, "bash exit=0") {
+		t.Fatalf("trace missing tool step:\n%s", m.View().Content)
+	}
+
+	m = typeText(m, "/ps")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if !strings.Contains(m.View().Content, "go test ./...") {
+		t.Fatalf("ps missing command list:\n%s", m.View().Content)
+	}
+	m = typeText(m, "/ps last")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if fc.psID != "last" || !strings.Contains(m.View().Content, "0.2s") {
+		t.Fatalf("ps last missing full output (id=%q):\n%s", fc.psID, m.View().Content)
+	}
+
+	m = typeText(m, "/diff")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	view := m.View().Content
+	if !strings.Contains(view, "+new") || !strings.Contains(view, "main.go") {
+		t.Fatalf("diff command missing rendered diff:\n%s", view)
 	}
 }

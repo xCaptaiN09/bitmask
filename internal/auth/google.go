@@ -36,6 +36,11 @@ var antigravityScopes = []string{
 // LoginAntigravity runs the Google PKCE browser flow for Antigravity,
 // discovers the Code Assist project, and stores the credential.
 func LoginAntigravity(ctx context.Context, openBrowser bool) (Credential, error) {
+	return LoginAntigravityWith(ctx, LoginOptions{OpenBrowser: openBrowser})
+}
+
+// LoginAntigravityWith runs the Google PKCE flow with explicit options.
+func LoginAntigravityWith(ctx context.Context, opts LoginOptions) (Credential, error) {
 	p, err := newPKCE()
 	if err != nil {
 		return Credential{}, err
@@ -57,7 +62,7 @@ func LoginAntigravity(ctx context.Context, openBrowser bool) (Credential, error)
 	q.Set("prompt", "consent")
 	authURL := googleAuthURL + "?" + q.Encode()
 
-	code, err := runCallbackServer(ctx, AntigravityCallbackPort, AntigravityCallbackPath, authURL, openBrowser)
+	code, err := runCallbackServer(ctx, AntigravityCallbackPort, AntigravityCallbackPath, authURL, opts)
 	if err != nil {
 		return Credential{}, err
 	}

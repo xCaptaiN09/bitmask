@@ -41,6 +41,13 @@ func randomState() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
 
+// LoginOptions configures a browser OAuth flow. OnURL, when set, receives the
+// sign-in URL instead of printing it to stdout (used by the TUI/engine).
+type LoginOptions struct {
+	OpenBrowser bool
+	OnURL       func(string)
+}
+
 // callbackResult carries the authorization code back from the browser.
 type callbackResult struct {
 	code string
@@ -49,7 +56,7 @@ type callbackResult struct {
 
 // runCallbackServer listens on 127.0.0.1:port at path, opens authURL in the
 // browser, and waits for the provider redirect. Returns the authorization code.
-func runCallbackServer(ctx context.Context, port int, path, authURL string, openBrowser bool) (string, error) {
+func runCallbackServer(ctx context.Context, port int, path, authURL string, opts LoginOptions) (string, error) {
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		return "", fmt.Errorf("cannot bind callback port %d (another login running?): %w", port, err)
@@ -86,8 +93,12 @@ func runCallbackServer(ctx context.Context, port int, path, authURL string, open
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 
-	fmt.Printf("Opening browser for sign-in...\nIf it does not open, visit:\n%s\n\n", authURL)
-	if openBrowser {
+	if opts.OnURL != nil {
+		opts.OnURL(authURL)
+	} else {
+		fmt.Printf("Opening browser for sign-in...\nIf it does not open, visit:\n%s\n\n", authURL)
+	}
+	if opts.OpenBrowser {
 		openURL(authURL)
 	}
 

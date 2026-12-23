@@ -17,16 +17,12 @@ func (m Model) View() tea.View {
 		rule,
 	}
 
-	if m.resumeOpen {
-		parts = append(parts, m.renderResumePicker())
-	} else if m.modelOpen {
-		parts = append(parts, m.renderModelPicker())
-	} else {
-		parts = append(parts, m.viewport.View())
-	}
+	parts = append(parts, m.viewport.View())
 
 	if bar := m.renderPromptBar(); bar != "" {
 		parts = append(parts, bar)
+	} else if m.picker != nil {
+		parts = append(parts, m.renderPicker(m.picker))
 	} else if pal := m.renderSlashPalette(); pal != "" {
 		parts = append(parts, pal)
 	}
@@ -148,108 +144,34 @@ func (m Model) renderSlashPalette() string {
 	if len(matches) == 0 {
 		return ""
 	}
+	maxRows := m.pickerMaxRows()
+	m.clampSlashWindow(len(matches))
+	visible := min(len(matches), maxRows)
+	end := m.slashTop + visible
+
 	lines := []string{m.styles.hintBar.Render("tab: complete · ↑/↓ select · enter run · esc close")}
-	idx := m.slashIdx
-	if idx >= len(matches) {
-		idx = 0
+	if m.slashTop > 0 {
+		lines = append(lines, m.styles.hintBar.Render(fmt.Sprintf("  ↑ %d more", m.slashTop)))
 	}
-	for i, sc := range matches {
-		if i >= 6 {
-			break
-		}
-		row := sc.name
-		if sc.hint != "" {
-			row += "  " + sc.hint
-		}
-		if i == idx {
+	for i := m.slashTop; i < end; i++ {
+		sc := matches[i]
+		if i == m.slashIdx {
+			row := sc.name
+			if sc.hint != "" {
+				row += "  " + sc.hint
+			}
 			lines = append(lines, m.styles.pickerActive.Width(m.width).Render("› "+row))
 		} else {
 			lines = append(lines, m.styles.hintBar.Width(m.width).Render("  "+m.styles.hintCmd.Render(sc.name)+"  "+sc.hint))
 		}
 	}
+	if end < len(matches) {
+		lines = append(lines, m.styles.hintBar.Render(fmt.Sprintf("  ↓ %d more", len(matches)-end)))
+	}
 	return strings.Join(lines, "\n")
 }
 
-func (m Model) renderModelPicker() string {
-	h := m.viewport.Height()
-	lines := make([]string, 0, h)
-	title := "Models · " + m.snap.Provider
-	if m.modelSource == "preset" {
-		title += " (offline list)"
-	}
-	lines = append(lines, m.styles.cardTitle.Render(title)+"  "+m.styles.systemNote.Render("(↑/↓ or j/k, enter select, esc cancel)"))
-	lines = append(lines, "")
-	for i, mi := range m.modelItems {
-		marker := "  "
-		if mi.ID == m.snap.Model {
-			marker = m.styles.pickerTag.Render("● ")
-		}
-		name := mi.DisplayName
-		if name == "" || name == mi.ID {
-			name = mi.ID
-		} else {
-			name = fmt.Sprintf("%s  (%s)", name, mi.ID)
-		}
-		meta := ""
-		if mi.ContextWindow > 0 {
-			meta += " ctx " + fmtTokens(mi.ContextWindow)
-		}
-		if mi.DefaultEffort != "" {
-			meta += " · " + mi.DefaultEffort
-		}
-		switch {
-		case !mi.Available:
-			meta += " · locked"
-			if mi.LockedNote != "" {
-				meta += ": " + mi.LockedNote
-			}
-		case mi.QuotaFraction >= 0:
-			meta += fmt.Sprintf(" · quota %.0f%%", mi.QuotaFraction*100)
-		}
-		row := marker + name + m.styles.systemNote.Render(meta)
-		if i == m.modelIdx {
-			lines = append(lines, m.styles.pickerActive.Width(m.width).Render("› "+row))
-		} else if !mi.Available {
-			lines = append(lines, m.styles.pickerLocked.Width(m.width).Render("  "+row))
-		} else {
-			lines = append(lines, m.styles.pickerItem.Width(m.width).Render("  "+row))
-		}
-		if len(lines) >= h {
-			break
-		}
-	}
-	for len(lines) < h {
-		lines = append(lines, "")
-	}
-	return strings.Join(lines[:h], "\n")
-}
 
-func (m Model) renderResumePicker() string {
-	h := m.viewport.Height()
-	lines := make([]string, 0, h)
-	lines = append(lines, m.styles.cardTitle.Render("Resume session")+"  "+m.styles.systemNote.Render("(↑/↓ or j/k, enter select, esc cancel)"))
-	lines = append(lines, "")
-	for i, item := range m.resumeItems {
-		title := item.Title
-		if title == "" {
-			title = "(empty)"
-		}
-		row := fmt.Sprintf("%s  %-8s  %-18s  %dt  $%.4f  %s",
-			shortID(item.SessionID), item.Mode, item.Model, item.Turns, item.CostUSD, title)
-		if i == m.resumeIdx {
-			lines = append(lines, m.styles.pickerActive.Width(m.width).Render("› "+row))
-		} else {
-			lines = append(lines, m.styles.pickerItem.Width(m.width).Render("  "+row))
-		}
-		if len(lines) >= h {
-			break
-		}
-	}
-	for len(lines) < h {
-		lines = append(lines, "")
-	}
-	return strings.Join(lines[:h], "\n")
-}
 
 func (m Model) renderTranscript() string {
 	if len(m.entries) == 0 && m.streamBuf.Len() == 0 && m.thinkingChars == 0 {
@@ -273,6 +195,8 @@ func (m Model) renderTranscript() string {
 			out = append(out, m.styles.toolErr.Width(wrapW).Render(e.text))
 		case entryDiff:
 			out = append(out, m.renderDiff(e.text))
+		case entryThinking:
+			out = append(out, m.styles.thinking.Width(wrapW).Render(e.text))
 		case entryNote:
 			out = append(out, m.styles.systemNote.Width(wrapW).Render(e.text))
 		}
@@ -306,7 +230,7 @@ func (m Model) renderWelcome() string {
 	}
 	lines = append(lines,
 		"",
-		m.styles.hintCmd.Width(wrapW).Render("/ commands · @file attach · !shell run · /status plan & usage · /undo revert"),
+		m.styles.hintCmd.Width(wrapW).Render("/ commands · /model /effort pickers · @file attach · !shell run · /undo revert"),
 		m.styles.systemNote.Width(wrapW).Render("enter send · shift+enter newline · tab complete · ↑/↓ history · ctrl+c cancel/quit"),
 	)
 	return strings.Join(lines, "\n")

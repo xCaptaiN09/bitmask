@@ -39,6 +39,12 @@ tested, and committed; hard invariants in `AGENTS.md` still apply.
 - `install.sh` (checksum-verified), GitHub Actions release matrix, `bitmask update`.
 - README, CREDITS.md, this addendum.
 
+## M13 — Picker-driven controls & live plan introspection
+- Unified bottom picker panel (↑/↓ · ←/→ paging · enter · esc) with scroll window + "N more" indicators; replaces the static 6-row palette and top-screen model/resume lists.
+- `/model` and `/effort` fetch the live plan catalog every open; effort levels come from codex `supported_reasoning_levels` (incl. plan-only levels like `ultra`), accepted without a release.
+- New commands: `/provider` (switch keys/subscriptions), `/login` (async browser OAuth from the TUI), `/permissions` (approval/auto/full gate), `/thinking` (show/hide reasoning), `/trace`, `/ps [id|last]`, `/diff [id]`, `/attach`, `/compact` + `/models` aliases, `/exit` prints resume id.
+- `auto` permission mode: conservative risky-command patterns still prompt; `full` pairs with `/sandbox`.
+
 ## Deferred (Tier 3 — needs live traffic data / explicit approval)
 - Sidecar cheap-model router, best-of-N worktree sampling, bandit model selection.
 - goja extension host, tree-sitter AST edits, LSP servers in the loop.

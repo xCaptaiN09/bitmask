@@ -255,6 +255,74 @@ func (s *Server) dispatch(ctx context.Context, msg protocol.Message) (protocol.M
 	case protocol.MethodModelsList:
 		return okResp(s.engine.ListModels(ctx)), false
 
+	case protocol.MethodEffortsList:
+		return okResp(s.engine.ListEfforts(ctx)), false
+
+	case protocol.MethodProviderList:
+		return okResp(s.engine.ListProviders()), false
+
+	case protocol.MethodProviderSet:
+		var p protocol.ProviderSetParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		res, err := s.engine.SwitchProvider(p.Provider)
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
+	case protocol.MethodPermissionsSet:
+		var p protocol.PermissionsSetParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		res, err := s.engine.SetPermissions(p.Level)
+		if err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		return okResp(res), false
+
+	case protocol.MethodSessionTrace:
+		res, err := s.engine.Trace()
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
+	case protocol.MethodSessionPs:
+		var p protocol.PsParams
+		if err := unmarshalOptional(msg.Params, &p); err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		res, err := s.engine.Ps(p.ID)
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
+	case protocol.MethodSessionDiff:
+		var p protocol.DiffParams
+		if err := unmarshalOptional(msg.Params, &p); err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		res, err := s.engine.Diff(p.ID)
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
+	case protocol.MethodAuthLogin:
+		var p protocol.LoginParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		res, err := s.engine.Login(p.Provider)
+		if err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		return okResp(res), false
+
 	case protocol.MethodStatusGet:
 		return okResp(s.engine.Status()), false
 

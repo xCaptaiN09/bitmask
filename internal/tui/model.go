@@ -41,6 +41,14 @@ type Client interface {
 	Fork(ctx context.Context) (protocol.SessionSnapshot, error)
 	ListMCP(ctx context.Context) (protocol.MCPListResult, error)
 	ListModels(ctx context.Context) (protocol.ModelsListResult, error)
+	ListEfforts(ctx context.Context) (protocol.EffortsListResult, error)
+	ListProviders(ctx context.Context) (protocol.ProvidersListResult, error)
+	SwitchProvider(ctx context.Context, id string) (protocol.ProviderSetResult, error)
+	SetPermissions(ctx context.Context, level string) (protocol.PermissionsSetResult, error)
+	Trace(ctx context.Context) (protocol.TraceResult, error)
+	Ps(ctx context.Context, id string) (protocol.PsResult, error)
+	Diff(ctx context.Context, id string) (protocol.DiffResult, error)
+	Login(ctx context.Context, provider string) error
 	Status(ctx context.Context) (protocol.StatusResult, error)
 	Shutdown(ctx context.Context) error
 }
@@ -65,6 +73,7 @@ const (
 	entryToolError
 	entryDiff
 	entryNote
+	entryThinking
 )
 
 type transcriptEntry struct {
@@ -102,39 +111,72 @@ type slashSpec struct {
 }
 
 var slashCommands = []slashSpec{
-	{name: "/model", hint: "[id] pick from your plan"},
-	{name: "/effort", hint: "<low|medium|high|max>", arg: true},
-	{name: "/mode", hint: "<frontier|guided>", arg: true},
+	{name: "/model", hint: "pick a model from your plan (live)"},
+	{name: "/effort", hint: "pick reasoning effort (live)"},
+	{name: "/thinking", hint: "show or hide thinking output"},
+	{name: "/provider", hint: "switch provider (keys & subscriptions)"},
+	{name: "/login", hint: "sign in to ChatGPT or Antigravity"},
+	{name: "/permissions", hint: "approval · auto · full"},
 	{name: "/status", hint: "account, plan, usage, safety"},
 	{name: "/cost", hint: "token & USD summary"},
-	{name: "/handoff", hint: "[model] compact into child session", arg: true},
+	{name: "/resume", hint: "pick a saved session"},
 	{name: "/new", hint: "fresh session"},
-	{name: "/resume", hint: "[id] pick a saved session", arg: true},
 	{name: "/fork", hint: "branch session from current state"},
+	{name: "/handoff", hint: "compact into a child session (/compact)"},
 	{name: "/undo", hint: "revert last turn's file changes"},
 	{name: "/checkpoints", hint: "list worktree snapshots"},
-	{name: "/approvals", hint: "[list|clear] cached bash approvals", arg: true},
-	{name: "/sandbox", hint: "<off|workspace-write|read-only>", arg: true},
+	{name: "/diff", hint: "[id] full file diff (latest by default)"},
+	{name: "/ps", hint: "[id] shell commands & full output"},
+	{name: "/trace", hint: "steps, tools, tokens, timings"},
+	{name: "/sandbox", hint: "off · workspace-write · read-only"},
+	{name: "/mode", hint: "frontier · guided toolset"},
+	{name: "/approvals", hint: "cached bash approvals (/approvals clear)"},
 	{name: "/mcp", hint: "list MCP server tools"},
 	{name: "/init", hint: "create AGENTS.md"},
-	{name: "/export", hint: "[path] markdown transcript", arg: true},
+	{name: "/export", hint: "[path] markdown transcript"},
+	{name: "/attach", hint: "<path> stage a file/image for next prompt", arg: true},
 	{name: "/setup", hint: "provider & key wizard"},
 	{name: "/clear", hint: "clear viewport only"},
 	{name: "/help", hint: "list commands"},
-	{name: "/quit", hint: "exit"},
+	{name: "/exit", hint: "quit (prints resume id)"},
+}
+
+// subPickerFor maps a command to the option picker it opens on enter.
+func subPickerFor(name string) (pickerKind, bool) {
+	switch name {
+	case "/model", "/models":
+		return pickerModels, true
+	case "/effort":
+		return pickerEffort, true
+	case "/provider":
+		return pickerProviders, true
+	case "/resume":
+		return pickerResume, true
+	case "/permissions", "/permission":
+		return pickerPermissions, true
+	case "/thinking":
+		return pickerThinking, true
+	case "/mode":
+		return pickerMode, true
+	case "/sandbox":
+		return pickerSandbox, true
+	case "/login":
+		return pickerLogin, true
+	}
+	return 0, false
 }
 
 type actionResultMsg struct {
-	note        string
-	err         error
-	snap        *protocol.SessionSnapshot
-	clearView   bool
-	confirm     *pendingConfirm
-	resumeList  []session.SessionMeta
-	openResume  bool
-	modelList   *protocol.ModelsListResult
-	openModels  bool
-	shouldQuit  bool
+	note       string
+	err        error
+	snap       *protocol.SessionSnapshot
+	clearView  bool
+	confirm    *pendingConfirm
+	picker     *pickerState
+	perms      string
+	sandbox    string
+	diff       string
+	shouldQuit bool
 }
 
 // Model is the Bubble Tea v2 TUI model.
@@ -156,7 +198,9 @@ type Model struct {
 	snap            protocol.SessionSnapshot
 	entries         []transcriptEntry
 	streamBuf       strings.Builder
+	thinkingBuf     strings.Builder
 	thinkingChars   int
+	showThinking    bool
 	activeTool      string
 	spinIdx         int
 	spinning        bool
@@ -166,15 +210,12 @@ type Model struct {
 	statusNote      string
 	pendingApproval *protocol.ApprovalRequestNotification
 	pendingConfirm  *pendingConfirm
-	resumeOpen      bool
-	resumeItems     []session.SessionMeta
-	resumeIdx       int
-	modelOpen       bool
-	modelItems      []protocol.ModelInfo
-	modelIdx        int
-	modelSource     string
+	picker          *pickerState
 	slashIdx        int
+	slashTop        int
 	slashDismissed  bool
+	permissions     string
+	sandboxMode     string
 	dark            bool
 	RequestedSetup  bool
 }
@@ -305,6 +346,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.clearView {
 			m.entries = nil
 			m.streamBuf.Reset()
+			m.thinkingBuf.Reset()
 			m.thinkingChars = 0
 		}
 		if msg.snap != nil {
@@ -313,27 +355,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.confirm != nil {
 			m.pendingConfirm = msg.confirm
 		}
-		if msg.openResume {
-			m.resumeItems = msg.resumeList
-			m.resumeIdx = 0
-			m.resumeOpen = true
+		if msg.picker != nil {
+			m.picker = msg.picker
 		}
-		if msg.openModels && msg.modelList != nil {
-			m.modelItems = msg.modelList.Models
-			m.modelSource = msg.modelList.Source
-			m.modelIdx = 0
-			for i, mi := range m.modelItems {
-				if mi.ID == m.snap.Model {
-					m.modelIdx = i
-					break
-				}
-			}
-			m.modelOpen = true
+		if msg.perms != "" {
+			m.permissions = msg.perms
+		}
+		if msg.sandbox != "" {
+			m.sandboxMode = msg.sandbox
 		}
 		if msg.err != nil {
+			if m.picker != nil && m.picker.loading {
+				m.picker = nil
+			}
 			m.entries = append(m.entries, transcriptEntry{kind: entryToolError, text: "error: " + msg.err.Error()})
 		} else if msg.note != "" {
+			if m.picker != nil && m.picker.loading {
+				m.picker = nil
+			}
 			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: msg.note})
+		}
+		if msg.diff != "" {
+			m.entries = append(m.entries, transcriptEntry{kind: entryDiff, text: msg.diff})
 		}
 		m.resizeLayout()
 		m.refreshViewport(true)
@@ -349,11 +392,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.pendingConfirm != nil {
 			return m.handleConfirmKey(msg)
 		}
-		if m.resumeOpen {
-			return m.handleResumeKey(msg)
-		}
-		if m.modelOpen {
-			return m.handleModelKey(msg)
+		if m.picker != nil {
+			return m.handlePickerKey(msg)
 		}
 		return m.handleInputKey(msg)
 	}
@@ -422,34 +462,6 @@ func (m Model) handleConfirmKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 }
 
-func (m Model) handleResumeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "esc", "q":
-		m.resumeOpen = false
-		return m, nil
-	case "up", "k":
-		if m.resumeIdx > 0 {
-			m.resumeIdx--
-		}
-		return m, nil
-	case "down", "j":
-		if m.resumeIdx < len(m.resumeItems)-1 {
-			m.resumeIdx++
-		}
-		return m, nil
-	case "enter":
-		if len(m.resumeItems) == 0 {
-			m.resumeOpen = false
-			return m, nil
-		}
-		target := m.resumeItems[m.resumeIdx].SessionID
-		m.resumeOpen = false
-		return m, m.resumeCmd(target)
-	default:
-		return m, nil
-	}
-}
-
 func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	palette := m.paletteMatches()
 	switch msg.String() {
@@ -460,11 +472,33 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.shutdownCmd()
 	case "pgup", "ctrl+u":
+		if len(palette) > 0 {
+			m.slashIdx = max(0, m.slashIdx-m.pickerMaxRows())
+			m.clampSlashWindow(len(palette))
+			return m, nil
+		}
 		m.viewport.HalfPageUp()
 		return m, nil
 	case "pgdown", "ctrl+d":
+		if len(palette) > 0 {
+			m.slashIdx = min(len(palette)-1, m.slashIdx+m.pickerMaxRows())
+			m.clampSlashWindow(len(palette))
+			return m, nil
+		}
 		m.viewport.HalfPageDown()
 		return m, nil
+	case "home":
+		if len(palette) > 0 {
+			m.slashIdx = 0
+			m.clampSlashWindow(len(palette))
+			return m, nil
+		}
+	case "end":
+		if len(palette) > 0 {
+			m.slashIdx = len(palette) - 1
+			m.clampSlashWindow(len(palette))
+			return m, nil
+		}
 	case "shift+enter", "alt+enter":
 		m.input.InsertRune('\n')
 		return m, nil
@@ -498,6 +532,7 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if m.slashIdx > 0 {
 				m.slashIdx--
 			}
+			m.clampSlashWindow(len(palette))
 			return m, nil
 		}
 		if m.input.Line() == 0 && len(m.history) > 0 {
@@ -516,6 +551,7 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			if m.slashIdx < len(palette)-1 {
 				m.slashIdx++
 			}
+			m.clampSlashWindow(len(palette))
 			return m, nil
 		}
 		if m.histIdx >= 0 && m.input.Line() == m.input.LineCount()-1 {
@@ -533,21 +569,30 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		raw := strings.TrimSpace(m.input.Value())
 		if len(palette) > 0 && raw != palette[m.slashIdx].name {
 			sc := palette[m.slashIdx]
+			if kind, ok := subPickerFor(sc.name); ok {
+				m.input.Reset()
+				m.slashIdx = 0
+				m.slashTop = 0
+				return m.openPicker(kind)
+			}
 			if sc.arg {
 				m.input.SetValue(sc.name + " ")
 				m.input.CursorEnd()
 				m.slashIdx = 0
+				m.slashTop = 0
 				m.resizeLayout()
 				return m, nil
 			}
 			m.input.Reset()
 			m.slashIdx = 0
+			m.slashTop = 0
 			return m.handleSlashCommand(sc.name)
 		}
 		m.input.Reset()
 		m.histIdx = -1
 		m.histDraft = ""
 		m.slashIdx = 0
+		m.slashTop = 0
 		m.slashDismissed = false
 		if raw == "" {
 			return m, nil
@@ -583,12 +628,93 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.input, cmd = m.input.Update(msg)
 	if m.input.Value() != prevVal {
 		m.slashIdx = 0
+		m.slashTop = 0
 		m.slashDismissed = false
 	}
 	if (len(m.paletteMatches()) > 0) != prevPalette {
 		m.resizeLayout()
 	}
 	return m, cmd
+}
+
+// clampSlashWindow keeps the palette selection inside the visible scroll window.
+func (m *Model) clampSlashWindow(count int) {
+	maxRows := m.pickerMaxRows()
+	if m.slashIdx < m.slashTop {
+		m.slashTop = m.slashIdx
+	}
+	if m.slashIdx >= m.slashTop+maxRows {
+		m.slashTop = m.slashIdx - maxRows + 1
+	}
+	if m.slashTop > count-maxRows {
+		m.slashTop = max(0, count-maxRows)
+	}
+	if m.slashTop < 0 {
+		m.slashTop = 0
+	}
+}
+
+// openPicker launches an option picker; data-backed kinds show a loading row
+// until the engine reply fills them in.
+func (m Model) openPicker(kind pickerKind) (tea.Model, tea.Cmd) {
+	switch kind {
+	case pickerModels:
+		m.picker = &pickerState{kind: kind, title: "Models · " + m.snap.Provider, loading: true}
+		m.resizeLayout()
+		return m, m.listModelsCmd()
+	case pickerEffort:
+		m.picker = &pickerState{kind: kind, title: "Effort · " + m.snap.Model, loading: true}
+		m.resizeLayout()
+		return m, m.listEffortsCmd()
+	case pickerProviders:
+		m.picker = &pickerState{kind: kind, title: "Providers", loading: true}
+		m.resizeLayout()
+		return m, m.listProvidersCmd()
+	case pickerResume:
+		m.picker = &pickerState{kind: kind, title: "Resume session", loading: true}
+		m.resizeLayout()
+		return m, m.listSessionsCmd()
+	case pickerPermissions:
+		cur := m.permissions
+		if cur == "" {
+			cur = "approval"
+		}
+		m.picker = &pickerState{kind: kind, title: "Permissions", rows: []pickerRow{
+			{value: "approval", label: "approval", detail: "every new bash command asks first", tag: tagIf(cur == "approval")},
+			{value: "auto", label: "auto", detail: "safe commands run silently; risky ones ask", tag: tagIf(cur == "auto")},
+			{value: "full", label: "full", detail: "no prompts — pair with /sandbox", tag: tagIf(cur == "full")},
+		}}
+	case pickerThinking:
+		m.picker = &pickerState{kind: kind, title: "Thinking output", rows: []pickerRow{
+			{value: "on", label: "on", detail: "stream reasoning text into the transcript", tag: tagIf(m.showThinking)},
+			{value: "off", label: "off", detail: "compact indicator only", tag: tagIf(!m.showThinking)},
+		}}
+	case pickerMode:
+		m.picker = &pickerState{kind: kind, title: "Toolset mode", rows: []pickerRow{
+			{value: "frontier", label: "frontier", detail: "bash + invoke", tag: tagIf(m.snap.Mode == session.ModeFrontier)},
+			{value: "guided", label: "guided", detail: "bash · read · edit · write + invoke", tag: tagIf(m.snap.Mode == session.ModeGuided)},
+		}}
+	case pickerSandbox:
+		m.picker = &pickerState{kind: kind, title: "Bash sandbox", rows: []pickerRow{
+			{value: "off", label: "off", detail: "no kernel sandbox", tag: tagIf(m.sandboxMode == "off")},
+			{value: "workspace-write", label: "workspace-write", detail: "writes limited to repo + tmp (Landlock)", tag: tagIf(m.sandboxMode == "workspace-write")},
+			{value: "read-only", label: "read-only", detail: "no writes anywhere", tag: tagIf(m.sandboxMode == "read-only")},
+		}}
+	case pickerLogin:
+		m.picker = &pickerState{kind: kind, title: "Subscription sign-in", rows: []pickerRow{
+			{value: "codex", label: "ChatGPT / Codex", detail: "Plus/Pro plan · opens browser"},
+			{value: "antigravity", label: "Google Antigravity", detail: "Gemini & Claude plan · opens browser"},
+		}}
+	}
+	m.resizeLayout()
+	return m, nil
+}
+
+func tagIf(cond bool) string {
+	if cond {
+		return "●"
+	}
+	return ""
 }
 
 // paletteMatches returns the slash palette entries for the current input,
@@ -600,58 +726,23 @@ func (m Model) paletteMatches() []slashSpec {
 	return matchingSlash(m.input.Value())
 }
 
-func (m Model) handleModelKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "esc", "q":
-		m.modelOpen = false
-		return m, nil
-	case "up", "k":
-		if m.modelIdx > 0 {
-			m.modelIdx--
-		}
-		return m, nil
-	case "down", "j":
-		if m.modelIdx < len(m.modelItems)-1 {
-			m.modelIdx++
-		}
-		return m, nil
-	case "enter":
-		if len(m.modelItems) == 0 {
-			m.modelOpen = false
-			return m, nil
-		}
-		mi := m.modelItems[m.modelIdx]
-		if !mi.Available {
-			note := "locked: " + mi.ID
-			if mi.LockedNote != "" {
-				note += " — " + mi.LockedNote
-			}
-			m.modelOpen = false
-			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: note})
-			m.resizeLayout()
-			m.refreshViewport(true)
-			return m, nil
-		}
-		m.modelOpen = false
-		return m, m.setModelCmd(mi.ID, false)
-	default:
-		return m, nil
-	}
-}
-
 func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 	fields := strings.Fields(raw)
 	cmdName := strings.ToLower(fields[0])
 	args := fields[1:]
 
+	if kind, ok := subPickerFor(cmdName); ok && len(args) == 0 {
+		return m.openPicker(kind)
+	}
+
 	switch cmdName {
 	case "/help":
 		var b strings.Builder
-		b.WriteString("commands:")
+		b.WriteString("commands (enter opens a picker — no typing needed):")
 		for _, sc := range slashCommands {
 			fmt.Fprintf(&b, "\n  %-14s %s", sc.name, sc.hint)
 		}
-		b.WriteString("\n! <command> runs a shell command directly · @path attaches a file or image · / opens this palette")
+		b.WriteString("\n! <command> runs a shell command directly · @path attaches a file or image · / opens the palette")
 		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: b.String()})
 		m.refreshViewport(true)
 		return m, nil
@@ -661,6 +752,7 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 	case "/clear":
 		m.entries = nil
 		m.streamBuf.Reset()
+		m.thinkingBuf.Reset()
 		m.thinkingChars = 0
 		m.refreshViewport(true)
 		return m, nil
@@ -668,14 +760,12 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m, m.shutdownCmd()
 	case "/effort":
 		if len(args) != 1 {
-			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /effort <low|medium|high|max>"})
-			m.refreshViewport(true)
-			return m, nil
+			return m.openPicker(pickerEffort)
 		}
 		return m, m.setEffortCmd(args[0], false)
-	case "/model":
+	case "/model", "/models":
 		if len(args) == 0 {
-			return m, m.listModelsCmd()
+			return m.openPicker(pickerModels)
 		}
 		if len(args) != 1 {
 			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /model [id] — bare /model opens the plan picker"})
@@ -683,16 +773,47 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.setModelCmd(args[0], false)
+	case "/thinking":
+		if len(args) == 0 {
+			return m.openPicker(pickerThinking)
+		}
+		switch strings.ToLower(args[0]) {
+		case "on", "off":
+			m.showThinking = strings.ToLower(args[0]) == "on"
+			state := "hidden"
+			if m.showThinking {
+				state = "shown"
+			}
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "thinking output " + state})
+			m.refreshViewport(true)
+			return m, nil
+		}
+		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /thinking [on|off]"})
+		m.refreshViewport(true)
+		return m, nil
+	case "/provider":
+		if len(args) == 0 {
+			return m.openPicker(pickerProviders)
+		}
+		return m, m.switchProviderCmd(args[0])
+	case "/login":
+		if len(args) == 0 {
+			return m.openPicker(pickerLogin)
+		}
+		return m, m.loginCmd(args[0])
+	case "/permissions", "/permission":
+		if len(args) == 0 {
+			return m.openPicker(pickerPermissions)
+		}
+		return m, m.setPermissionsCmd(args[0])
 	case "/status":
 		return m, m.statusCmd()
 	case "/mode":
 		if len(args) != 1 {
-			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /mode <frontier|guided>"})
-			m.refreshViewport(true)
-			return m, nil
+			return m.openPicker(pickerMode)
 		}
 		return m, m.setModeCmd(session.Mode(strings.ToLower(args[0])))
-	case "/handoff":
+	case "/handoff", "/compact":
 		model := ""
 		if len(args) > 0 {
 			model = args[0]
@@ -704,7 +825,7 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		if len(args) > 0 {
 			return m, m.resumeCmd(args[0])
 		}
-		return m, m.listSessionsCmd()
+		return m.openPicker(pickerResume)
 	case "/cost":
 		return m, m.costCmd()
 	case "/init":
@@ -717,11 +838,34 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m, m.mcpCmd()
 	case "/checkpoints":
 		return m, m.checkpointsCmd()
-	case "/sandbox":
+	case "/trace":
+		return m, m.traceCmd()
+	case "/ps":
+		id := ""
+		if len(args) > 0 {
+			id = args[0]
+		}
+		return m, m.psCmd(id)
+	case "/diff":
+		id := ""
+		if len(args) > 0 {
+			id = args[0]
+		}
+		return m, m.diffCmd(id)
+	case "/attach":
 		if len(args) != 1 {
-			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /sandbox <off|workspace-write|read-only>"})
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /attach <path> — stages @path for your next prompt"})
 			m.refreshViewport(true)
 			return m, nil
+		}
+		m.input.SetValue("@" + args[0] + " ")
+		m.input.CursorEnd()
+		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "staged @" + args[0] + " — type your prompt and send"})
+		m.refreshViewport(true)
+		return m, nil
+	case "/sandbox":
+		if len(args) != 1 {
+			return m.openPicker(pickerSandbox)
 		}
 		return m, m.sandboxCmd(args[0])
 	case "/export":
@@ -758,14 +902,15 @@ func (m *Model) handleNotification(msg protocol.Message) {
 		switch sn.Type {
 		case "thinking_delta":
 			m.thinkingChars += len(sn.Thinking)
+			m.thinkingBuf.WriteString(sn.Thinking)
 		case "text_delta":
 			if m.thinkingChars > 0 {
-				m.thinkingChars = 0
+				m.flushThinkingBuf()
 			}
 			m.streamBuf.WriteString(sn.Text)
 		case "tool_use_start":
 			m.flushStreamBuf()
-			m.thinkingChars = 0
+			m.flushThinkingBuf()
 			m.activeTool = sn.ToolName
 			m.entries = append(m.entries, transcriptEntry{kind: entryTool, text: "▸ " + sn.ToolName})
 		}
@@ -777,6 +922,7 @@ func (m *Model) handleNotification(msg protocol.Message) {
 			return
 		}
 		m.flushStreamBuf()
+		m.flushThinkingBuf()
 		m.activeTool = ""
 		kind := entryTool
 		prefix := "✓ "
@@ -820,7 +966,7 @@ func (m *Model) handleNotification(msg protocol.Message) {
 			return
 		}
 		m.flushStreamBuf()
-		m.thinkingChars = 0
+		m.flushThinkingBuf()
 		m.activeTool = ""
 		m.spinning = false
 		m.snap.TurnActive = false
@@ -850,18 +996,37 @@ func (m *Model) flushStreamBuf() {
 	m.streamBuf.Reset()
 }
 
+// flushThinkingBuf emits accumulated reasoning text when /thinking is on,
+// and always clears the compact indicator counter.
+func (m *Model) flushThinkingBuf() {
+	if m.showThinking && m.thinkingBuf.Len() > 0 {
+		m.entries = append(m.entries, transcriptEntry{kind: entryThinking, text: m.thinkingBuf.String()})
+	}
+	m.thinkingBuf.Reset()
+	m.thinkingChars = 0
+}
+
 func (m *Model) resizeLayout() {
 	promptRows := 0
 	if m.pendingApproval != nil || m.pendingConfirm != nil {
 		promptRows = 1
 	}
-	if pm := m.paletteMatches(); len(pm) > 0 {
-		rows := 1 + min(len(pm), 6)
-		if rows > promptRows {
-			promptRows = rows
+	if m.picker != nil {
+		promptRows = max(promptRows, m.pickerHeight(m.picker))
+	} else if pm := m.paletteMatches(); len(pm) > 0 {
+		maxRows := m.pickerMaxRows()
+		m.clampSlashWindow(len(pm))
+		visible := min(len(pm), maxRows)
+		rows := 1 + visible
+		if m.slashTop > 0 {
+			rows++
 		}
+		if m.slashTop+visible < len(pm) {
+			rows++
+		}
+		promptRows = max(promptRows, rows)
 	}
-	// header (2) + rule (1) + promptBar/palette (0|n) + rule (1) + textarea (3)
+	// header (2) + rule (1) + promptBar/picker (0|n) + rule (1) + textarea (3)
 	vpHeight := m.height - 7 - promptRows
 	if vpHeight < 3 {
 		vpHeight = 3
@@ -1035,7 +1200,24 @@ func (m Model) listSessionsCmd() tea.Cmd {
 		if len(list) == 0 {
 			return actionResultMsg{note: "no saved sessions for this repo"}
 		}
-		return actionResultMsg{resumeList: list, openResume: true}
+		rows := make([]pickerRow, 0, len(list))
+		idx := 0
+		for i, item := range list {
+			title := item.Title
+			if title == "" {
+				title = "(empty)"
+			}
+			rows = append(rows, pickerRow{
+				value:  item.SessionID,
+				label:  title,
+				detail: fmt.Sprintf("%s · %s · %s · %dt · $%.4f", shortID(item.SessionID), item.Mode, item.Model, item.Turns, item.CostUSD),
+				tag:    tagIf(item.SessionID == m.snap.SessionID),
+			})
+			if item.SessionID == m.snap.SessionID {
+				idx = i
+			}
+		}
+		return actionResultMsg{picker: &pickerState{kind: pickerResume, title: "Resume session", rows: rows, idx: idx}}
 	}
 }
 
@@ -1231,7 +1413,7 @@ func (m Model) sandboxCmd(mode string) tea.Cmd {
 		if res.Note != "" {
 			note += " — " + res.Note
 		}
-		return actionResultMsg{note: note}
+		return actionResultMsg{note: note, sandbox: res.Mode}
 	}
 }
 
@@ -1250,7 +1432,229 @@ func (m Model) listModelsCmd() tea.Cmd {
 			}
 			return actionResultMsg{note: note}
 		}
-		return actionResultMsg{modelList: &res, openModels: true}
+		rows := make([]pickerRow, 0, len(res.Models))
+		idx := 0
+		for i, mi := range res.Models {
+			name := mi.DisplayName
+			if name == "" || name == mi.ID {
+				name = mi.ID
+			}
+			detail := ""
+			if name != mi.ID {
+				detail = "(" + mi.ID + ")"
+			}
+			if mi.ContextWindow > 0 {
+				detail += " ctx " + fmtTokens(mi.ContextWindow)
+			}
+			if mi.DefaultEffort != "" {
+				detail += " · " + mi.DefaultEffort
+			}
+			switch {
+			case !mi.Available:
+				detail += " · locked"
+				if mi.LockedNote != "" {
+					detail += ": " + mi.LockedNote
+				}
+			case mi.QuotaFraction >= 0:
+				detail += fmt.Sprintf(" · quota %.0f%%", mi.QuotaFraction*100)
+			}
+			tag := ""
+			if mi.ID == m.snap.Model {
+				tag = "●"
+				idx = i
+			} else if mi.Recommended {
+				tag = "★"
+			}
+			rows = append(rows, pickerRow{value: mi.ID, label: name, detail: strings.TrimSpace(detail), tag: tag, locked: !mi.Available})
+		}
+		title := "Models · " + res.Provider
+		note := ""
+		if res.Source == "preset" {
+			note = "(offline list)"
+		}
+		return actionResultMsg{picker: &pickerState{kind: pickerModels, title: title, note: note, rows: rows, idx: idx}}
+	}
+}
+
+func (m Model) listEffortsCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		res, err := m.client.ListEfforts(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		rows := make([]pickerRow, 0, len(res.Efforts))
+		idx := 0
+		for i, lv := range res.Efforts {
+			detail := lv.Description
+			if lv.Default {
+				detail = strings.TrimSpace(detail + " (default)")
+			}
+			rows = append(rows, pickerRow{value: lv.ID, label: lv.ID, detail: detail, tag: tagIf(lv.ID == res.Current)})
+			if lv.ID == res.Current {
+				idx = i
+			}
+		}
+		note := ""
+		if res.Source == "preset" {
+			note = "(standard levels)"
+		}
+		return actionResultMsg{picker: &pickerState{kind: pickerEffort, title: "Effort · " + res.Model, note: note, rows: rows, idx: idx}}
+	}
+}
+
+func (m Model) listProvidersCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.ListProviders(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		rows := make([]pickerRow, 0, len(res.Providers))
+		idx := 0
+		for i, p := range res.Providers {
+			detail := p.Tag
+			if p.Detail != "" {
+				detail = strings.TrimSpace(detail + " · " + p.Detail)
+			}
+			if p.Note != "" {
+				detail = strings.TrimSpace(detail + " · " + p.Note)
+			}
+			rows = append(rows, pickerRow{value: p.ID, label: p.Name, detail: detail, tag: tagIf(p.Active), locked: !p.Ready})
+			if p.Active {
+				idx = i
+			}
+		}
+		return actionResultMsg{picker: &pickerState{kind: pickerProviders, title: "Providers", rows: rows, idx: idx}}
+	}
+}
+
+func (m Model) switchProviderCmd(id string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		res, err := m.client.SwitchProvider(ctx, id)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		note := fmt.Sprintf("provider: %s · model %s (session=%s)", res.Snapshot.Provider, res.Snapshot.Model, shortID(res.Snapshot.SessionID))
+		if res.Note != "" {
+			note += "\n" + res.Note
+		}
+		return actionResultMsg{snap: &res.Snapshot, clearView: true, note: note}
+	}
+}
+
+func (m Model) setPermissionsCmd(level string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.SetPermissions(ctx, level)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		note := "permissions: " + res.Level
+		if res.Note != "" {
+			note += " — " + res.Note
+		}
+		return actionResultMsg{note: note, perms: res.Level}
+	}
+}
+
+func (m Model) loginCmd(provider string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		if err := m.client.Login(ctx, provider); err != nil {
+			return actionResultMsg{err: err}
+		}
+		return actionResultMsg{note: "sign-in started — check your browser"}
+	}
+}
+
+func (m Model) traceCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.Trace(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		if len(res.Entries) == 0 {
+			return actionResultMsg{note: "no events yet"}
+		}
+		var b strings.Builder
+		b.WriteString("trace (seq · time · Δms · bytes):")
+		for _, en := range res.Entries {
+			fmt.Fprintf(&b, "\n  %3d  %s  %6dms  %7dB  %-10s %s", en.Seq, en.Time, en.DurationMS, en.Bytes, en.Kind, en.Detail)
+		}
+		return actionResultMsg{note: b.String()}
+	}
+}
+
+func (m Model) psCmd(id string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.Ps(ctx, id)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		if res.Entry != nil {
+			en := res.Entry
+			var b strings.Builder
+			fmt.Fprintf(&b, "$ %s\n", en.Command)
+			if en.ExitCode != nil {
+				fmt.Fprintf(&b, "[exit %d · %dB · %s]\n", *en.ExitCode, en.Bytes, en.Time)
+			}
+			out := strings.TrimRight(en.Output, "\n")
+			if out == "" {
+				out = "(no output)"
+			}
+			b.WriteString(out)
+			if en.SpillPath != "" {
+				fmt.Fprintf(&b, "\n[full output spilled: %s]", en.SpillPath)
+			}
+			return actionResultMsg{note: b.String()}
+		}
+		if len(res.Commands) == 0 {
+			return actionResultMsg{note: "no shell commands recorded yet"}
+		}
+		var b strings.Builder
+		b.WriteString("shell commands (/ps <id|last> for full output):")
+		for i, en := range res.Commands {
+			exit := "ok"
+			if en.ExitCode != nil {
+				exit = fmt.Sprintf("exit %d", *en.ExitCode)
+			}
+			if en.IsError && en.ExitCode == nil {
+				exit = "error"
+			}
+			cmd := en.Command
+			if len(cmd) > 72 {
+				cmd = cmd[:72] + "…"
+			}
+			fmt.Fprintf(&b, "\n  %2d  %-8s  %-9s  %6dB  %s", i+1, exit, en.Time, en.Bytes, cmd)
+		}
+		return actionResultMsg{note: b.String()}
+	}
+}
+
+func (m Model) diffCmd(id string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.Diff(ctx, id)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		header := "diff " + shortID(res.ID)
+		if res.Path != "" {
+			header += " · " + res.Path
+		}
+		return actionResultMsg{note: header, diff: res.Diff}
 	}
 }
 
@@ -1283,16 +1687,19 @@ func (m Model) statusCmd() tea.Cmd {
 		}
 		fmt.Fprintf(&b, "\nsession %s · %s · %s · effort %s · turns %d", shortID(s.SessionID), s.Mode, s.Model, s.Effort, s.Turns)
 		fmt.Fprintf(&b, "\ncontext %s/%s · cache %s %.0f%% · cost $%.4f", fmtTokens(s.LastPromptTokens), fmtTokens(s.ContextWindow), s.CacheState, s.CacheHitRatio*100, s.CostUSD)
-		fmt.Fprintf(&b, "\nsandbox %s · checkpoints %v (%d) · cached approvals %d · mcp tools %d", st.Sandbox, st.Checkpoints, st.CheckpointCount, st.CachedApprovals, st.MCPTools)
+		fmt.Fprintf(&b, "\npermissions %s · sandbox %s · checkpoints %v (%d) · cached approvals %d · mcp tools %d", st.Permissions, st.Sandbox, st.Checkpoints, st.CheckpointCount, st.CachedApprovals, st.MCPTools)
 		if st.Keepalive {
 			b.WriteString(" · keepalive on")
 		}
 		if st.VerifyCommand != "" {
 			fmt.Fprintf(&b, "\nverify: %s", st.VerifyCommand)
 		}
-		return actionResultMsg{note: b.String()}
+		return actionResultMsg{note: b.String(), perms: st.Permissions, sandbox: st.Sandbox}
 	}
 }
+
+// SessionID exposes the active session id (used for the exit resume hint).
+func (m Model) SessionID() string { return m.snap.SessionID }
 
 func (m Model) shutdownCmd() tea.Cmd {
 	return func() tea.Msg {

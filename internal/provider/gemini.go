@@ -153,13 +153,15 @@ type geminiEnvelope struct {
 
 func geminiThinkingBudget(effort string) int {
 	switch effort {
+	case "minimal":
+		return 1024
 	case "low":
 		return 2048
 	case "medium":
 		return 8192
 	case "high":
 		return 16384
-	case "max":
+	case "max", "xhigh":
 		return 24576
 	default:
 		return 0

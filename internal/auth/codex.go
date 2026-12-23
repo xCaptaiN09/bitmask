@@ -20,6 +20,11 @@ const (
 
 // LoginCodex runs the ChatGPT PKCE browser flow and stores the credential.
 func LoginCodex(ctx context.Context, openBrowser bool) (Credential, error) {
+	return LoginCodexWith(ctx, LoginOptions{OpenBrowser: openBrowser})
+}
+
+// LoginCodexWith runs the ChatGPT PKCE flow with explicit options.
+func LoginCodexWith(ctx context.Context, opts LoginOptions) (Credential, error) {
 	p, err := newPKCE()
 	if err != nil {
 		return Credential{}, err
@@ -42,7 +47,7 @@ func LoginCodex(ctx context.Context, openBrowser bool) (Credential, error) {
 	q.Set("originator", "codex_cli_rs")
 	authURL := CodexIssuer + "/oauth/authorize?" + q.Encode()
 
-	code, err := runCallbackServer(ctx, CodexCallbackPort, CodexCallbackPath, authURL, openBrowser)
+	code, err := runCallbackServer(ctx, CodexCallbackPort, CodexCallbackPath, authURL, opts)
 	if err != nil {
 		return Credential{}, err
 	}

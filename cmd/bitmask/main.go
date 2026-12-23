@@ -633,6 +633,11 @@ func runTUI(cfg config.Config, cont bool, resumeID string) error {
 		}
 		return runTUI(nextCfg, false, "")
 	}
+	if tm, ok := finalModel.(tui.Model); ok {
+		if id := tm.SessionID(); id != "" {
+			fmt.Printf("resume: bitmask --resume %s\n", id)
+		}
+	}
 	return nil
 }
 
