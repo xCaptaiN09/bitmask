@@ -124,6 +124,29 @@ func (f *fakeClient) Fork(context.Context) (protocol.SessionSnapshot, error) {
 func (f *fakeClient) ListMCP(context.Context) (protocol.MCPListResult, error) {
 	return protocol.MCPListResult{}, nil
 }
+func (f *fakeClient) ListModels(context.Context) (protocol.ModelsListResult, error) {
+	return protocol.ModelsListResult{
+		Provider: "codex",
+		Source:   "live",
+		Models: []protocol.ModelInfo{
+			{ID: "gpt-6-astra", DisplayName: "GPT-6-Astra", ContextWindow: 272000, DefaultEffort: "low", Available: true, QuotaFraction: -1},
+			{ID: "gpt-5.6-luna", DisplayName: "GPT-5.6-Luna", ContextWindow: 272000, Available: true, QuotaFraction: -1},
+			{ID: "claude-opus-5-5-disabled", DisplayName: "Claude Opus 5.5", Available: false, QuotaFraction: 0, LockedNote: "not in your plan"},
+		},
+	}, nil
+}
+func (f *fakeClient) Status(context.Context) (protocol.StatusResult, error) {
+	return protocol.StatusResult{
+		Snapshot:     protocol.SessionSnapshot{SessionID: "20261223T060000Z-abcdef01", Mode: session.ModeGuided, Model: "gpt-6-astra", Effort: "medium", Turns: 2, ContextWindow: 272000, LastPromptTokens: 2600, CacheState: "COLD"},
+		Provider:     "codex",
+		AuthMethod:   "oauth",
+		AccountEmail: "dev@example.com",
+		Plan:         "plus",
+		Sandbox:      "workspace-write",
+		Checkpoints:  true,
+		Version:      "test",
+	}, nil
+}
 func (f *fakeClient) Shutdown(context.Context) error {
 	f.shutdown++
 	return nil
@@ -466,9 +489,9 @@ func TestSetupWizardGeminiPresetAndLogo(t *testing.T) {
 	m = next.(setupModel)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // medium
 	m = next.(setupModel)
-	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // accent: violet
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // accent: emerald (default)
 	m = next.(setupModel)
-	if !m.done || saved.Provider != "openai" || saved.BaseURL != "https://generativelanguage.googleapis.com/v1beta/openai/" || saved.APIKey != "gem-secret-key" || saved.Model != "gemini-2.5-flash" || saved.Mode != "guided" || saved.Effort != "medium" || saved.Accent != "violet" {
+	if !m.done || saved.Provider != "openai" || saved.BaseURL != "https://generativelanguage.googleapis.com/v1beta/openai/" || saved.APIKey != "gem-secret-key" || saved.Model != "gemini-2.5-flash" || saved.Mode != "guided" || saved.Effort != "medium" || saved.Accent != "emerald" {
 		t.Fatalf("unexpected saved setup result: done=%v saved=%+v", m.done, saved)
 	}
 
@@ -518,5 +541,90 @@ func TestTUIApprovalKeysOnceCacheDenyAndIdleQuit(t *testing.T) {
 	m = runCmd(next.(Model), cmd)
 	if fc.shutdown != 1 {
 		t.Fatalf("expected idle Ctrl+C to call Shutdown, got %d", fc.shutdown)
+	}
+}
+
+func TestSlashPaletteNavigateSelectAndDismiss(t *testing.T) {
+	fc := &fakeClient{}
+	m := New(Config{Client: fc})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+
+	// Bare "/" opens the full palette.
+	m = typeText(m, "/")
+	view := m.View().Content
+	if !strings.Contains(view, "tab:") || !strings.Contains(view, "/model") || !strings.Contains(view, "/status") {
+		t.Fatalf("palette missing entries:\n%s", view)
+	}
+	// Down moves selection to /effort; enter on an arg command completes it.
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m = next.(Model)
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if m.input.Value() != "/effort " {
+		t.Fatalf("expected palette enter to complete '/effort ', got %q", m.input.Value())
+	}
+	// Esc dismisses the palette while typing a prefix.
+	m.input.Reset()
+	m = typeText(m, "/mo")
+	if len(m.paletteMatches()) == 0 {
+		t.Fatal("expected palette for /mo")
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m = next.(Model)
+	if len(m.paletteMatches()) != 0 {
+		t.Fatal("esc should dismiss palette")
+	}
+	// Typing again re-opens it.
+	m = typeText(m, "d")
+	if len(m.paletteMatches()) == 0 {
+		t.Fatal("typing should re-open palette")
+	}
+}
+
+func TestModelPickerListsPlanModelsAndSelects(t *testing.T) {
+	fc := &fakeClient{}
+	m := New(Config{Client: fc, InitialSnap: protocol.SessionSnapshot{
+		SessionID: "20261223T060000Z-abcdef01", Mode: session.ModeGuided, Model: "gpt-6-astra", Effort: "medium", Provider: "codex",
+	}})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+
+	m = typeText(m, "/model")
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if !m.modelOpen {
+		t.Fatal("bare /model should open the plan picker")
+	}
+	view := m.View().Content
+	if !strings.Contains(view, "GPT-6-Astra") || !strings.Contains(view, "locked") || !strings.Contains(view, "●") {
+		t.Fatalf("picker missing models/locked/current marker:\n%s", view)
+	}
+	// Move to gpt-5.6-luna and select it.
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	m = next.(Model)
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if fc.modelSet != "gpt-5.6-luna" {
+		t.Fatalf("expected model set to gpt-5.6-luna, got %q", fc.modelSet)
+	}
+	if m.modelOpen {
+		t.Fatal("picker should close after selection")
+	}
+}
+
+func TestStatusCommandShowsAccountPlanAndUsage(t *testing.T) {
+	fc := &fakeClient{}
+	m := New(Config{Client: fc})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	m = next.(Model)
+	m = typeText(m, "/status")
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	view := m.View().Content
+	for _, want := range []string{"dev@example.com", "plan: plus", "oauth", "sandbox workspace-write", "context 2.6K/272.0K"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("status output missing %q:\n%s", want, view)
+		}
 	}
 }

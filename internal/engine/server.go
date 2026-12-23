@@ -252,6 +252,12 @@ func (s *Server) dispatch(ctx context.Context, msg protocol.Message) (protocol.M
 	case protocol.MethodMCPList:
 		return okResp(s.engine.ListMCP()), false
 
+	case protocol.MethodModelsList:
+		return okResp(s.engine.ListModels(ctx)), false
+
+	case protocol.MethodStatusGet:
+		return okResp(s.engine.Status()), false
+
 	case protocol.MethodShutdown:
 		s.engine.CancelTurn()
 		return okResp(protocol.AckResult{OK: true}), true

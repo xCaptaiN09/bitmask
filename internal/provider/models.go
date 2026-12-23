@@ -86,6 +86,13 @@ var modelCapTable = []modelCapRule{
 		SupportsTopLevelCache: true, SupportsEffort: false, EffortCacheSafe: false,
 		ContextWindow: 200_000, DefaultMaxTokens: 8192,
 	}},
+	// OpenAI GPT-6 family (subscription catalog: 272K window, cache-safe effort).
+	{provider: "openai", prefix: "gpt-6", caps: ModelCaps{
+		Provider: "openai", MinCacheTokens: 1024,
+		SupportsPromptCacheKey: true, SupportsStreamOptions: true,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 272_000, DefaultMaxTokens: 8192,
+	}},
 	// OpenAI GPT-5.6+ family (spec: 1024 min cache tokens, prompt_cache_key, cache-safe effort).
 	{provider: "openai", prefix: "gpt-5.6", caps: ModelCaps{
 		Provider: "openai", MinCacheTokens: 1024,

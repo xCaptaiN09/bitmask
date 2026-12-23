@@ -19,14 +19,16 @@ func (m Model) View() tea.View {
 
 	if m.resumeOpen {
 		parts = append(parts, m.renderResumePicker())
+	} else if m.modelOpen {
+		parts = append(parts, m.renderModelPicker())
 	} else {
 		parts = append(parts, m.viewport.View())
 	}
 
 	if bar := m.renderPromptBar(); bar != "" {
 		parts = append(parts, bar)
-	} else if hint := m.renderSlashHintBar(); hint != "" {
-		parts = append(parts, hint)
+	} else if pal := m.renderSlashPalette(); pal != "" {
+		parts = append(parts, pal)
 	}
 	parts = append(parts, rule, m.input.View())
 
@@ -34,6 +36,7 @@ func (m Model) View() tea.View {
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = "bitmask"
+	v.BackgroundColor = m.styles.bg
 	return v
 }
 
@@ -140,23 +143,85 @@ func (m Model) renderPromptBar() string {
 	return ""
 }
 
-func (m Model) renderSlashHintBar() string {
-	matches := matchingSlash(m.input.Value())
+func (m Model) renderSlashPalette() string {
+	matches := m.paletteMatches()
 	if len(matches) == 0 {
 		return ""
 	}
-	items := make([]string, 0, len(matches))
-	for _, sc := range matches {
-		if sc.hint != "" {
-			items = append(items, m.styles.hintCmd.Render(sc.name)+" "+sc.hint)
-		} else {
-			items = append(items, m.styles.hintCmd.Render(sc.name))
+	lines := []string{m.styles.hintBar.Render("tab: complete · ↑/↓ select · enter run · esc close")}
+	idx := m.slashIdx
+	if idx >= len(matches) {
+		idx = 0
+	}
+	for i, sc := range matches {
+		if i >= 6 {
+			break
 		}
-		if len(items) >= 5 {
+		row := sc.name
+		if sc.hint != "" {
+			row += "  " + sc.hint
+		}
+		if i == idx {
+			lines = append(lines, m.styles.pickerActive.Width(m.width).Render("› "+row))
+		} else {
+			lines = append(lines, m.styles.hintBar.Width(m.width).Render("  "+m.styles.hintCmd.Render(sc.name)+"  "+sc.hint))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) renderModelPicker() string {
+	h := m.viewport.Height()
+	lines := make([]string, 0, h)
+	title := "Models · " + m.snap.Provider
+	if m.modelSource == "preset" {
+		title += " (offline list)"
+	}
+	lines = append(lines, m.styles.cardTitle.Render(title)+"  "+m.styles.systemNote.Render("(↑/↓ or j/k, enter select, esc cancel)"))
+	lines = append(lines, "")
+	for i, mi := range m.modelItems {
+		marker := "  "
+		if mi.ID == m.snap.Model {
+			marker = m.styles.pickerTag.Render("● ")
+		}
+		name := mi.DisplayName
+		if name == "" || name == mi.ID {
+			name = mi.ID
+		} else {
+			name = fmt.Sprintf("%s  (%s)", name, mi.ID)
+		}
+		meta := ""
+		if mi.ContextWindow > 0 {
+			meta += " ctx " + fmtTokens(mi.ContextWindow)
+		}
+		if mi.DefaultEffort != "" {
+			meta += " · " + mi.DefaultEffort
+		}
+		switch {
+		case !mi.Available:
+			meta += " · locked"
+			if mi.LockedNote != "" {
+				meta += ": " + mi.LockedNote
+			}
+		case mi.QuotaFraction >= 0:
+			meta += fmt.Sprintf(" · quota %.0f%%", mi.QuotaFraction*100)
+		}
+		row := marker + name + m.styles.systemNote.Render(meta)
+		if i == m.modelIdx {
+			lines = append(lines, m.styles.pickerActive.Width(m.width).Render("› "+row))
+		} else if !mi.Available {
+			lines = append(lines, m.styles.pickerLocked.Width(m.width).Render("  "+row))
+		} else {
+			lines = append(lines, m.styles.pickerItem.Width(m.width).Render("  "+row))
+		}
+		if len(lines) >= h {
 			break
 		}
 	}
-	return m.styles.hintBar.Width(m.width).MaxHeight(1).Render("tab: " + strings.Join(items, "  ·  "))
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines[:h], "\n")
 }
 
 func (m Model) renderResumePicker() string {
@@ -241,7 +306,7 @@ func (m Model) renderWelcome() string {
 	}
 	lines = append(lines,
 		"",
-		m.styles.hintCmd.Width(wrapW).Render("/help commands · @file attach · !shell run · /undo revert · /cost spend"),
+		m.styles.hintCmd.Width(wrapW).Render("/ commands · @file attach · !shell run · /status plan & usage · /undo revert"),
 		m.styles.systemNote.Width(wrapW).Render("enter send · shift+enter newline · tab complete · ↑/↓ history · ctrl+c cancel/quit"),
 	)
 	return strings.Join(lines, "\n")

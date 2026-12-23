@@ -14,9 +14,9 @@ const brandMark = "◧"
 func buildLogo(isDark bool, accent string) (fullLogo, miniBrand string) {
 	ld := lipgloss.LightDark(isDark)
 	if accent == "" {
-		accent = "#a78bfa"
+		accent = "#34d399"
 		if !isDark {
-			accent = "#7c3aed"
+			accent = "#059669"
 		}
 	}
 	mark := lipgloss.NewStyle().Foreground(lipgloss.Color(accent)).Bold(true)

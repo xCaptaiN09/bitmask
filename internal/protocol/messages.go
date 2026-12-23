@@ -41,6 +41,8 @@ const (
 	MethodSandboxSet      = "sandbox.set"
 	MethodSessionFork     = "session.fork"
 	MethodMCPList         = "mcp.list"
+	MethodModelsList      = "models.list"
+	MethodStatusGet       = "status.get"
 	MethodShutdown        = "shutdown"
 )
 
@@ -300,6 +302,49 @@ type MCPToolEntry struct {
 // MCPListResult lists MCP tools available in the active session.
 type MCPListResult struct {
 	Tools []MCPToolEntry `json:"tools"`
+}
+
+// ModelInfo describes one model the active provider/plan offers.
+type ModelInfo struct {
+	ID            string  `json:"id"`
+	DisplayName   string  `json:"display_name,omitempty"`
+	Description   string  `json:"description,omitempty"`
+	ContextWindow int     `json:"context_window,omitempty"`
+	DefaultEffort string  `json:"default_effort,omitempty"`
+	Recommended   bool    `json:"recommended,omitempty"`
+	Available     bool    `json:"available"`
+	QuotaFraction float64 `json:"quota_fraction"` // -1 = unknown
+	QuotaReset    string  `json:"quota_reset,omitempty"`
+	LockedNote    string  `json:"locked_note,omitempty"`
+}
+
+// ModelsListResult returns the live catalog or the static preset fallback.
+type ModelsListResult struct {
+	Provider string      `json:"provider"`
+	Source   string      `json:"source"` // "live" | "preset"
+	Models   []ModelInfo `json:"models"`
+	Note     string      `json:"note,omitempty"`
+}
+
+// StatusResult is the /status payload: session, account, plan, and safety state.
+type StatusResult struct {
+	Snapshot        SessionSnapshot `json:"snapshot"`
+	Provider        string          `json:"provider"`
+	BaseURL         string          `json:"base_url,omitempty"`
+	AuthMethod      string          `json:"auth_method"` // "oauth" | "api_key" | "none"
+	AccountEmail    string          `json:"account_email,omitempty"`
+	Plan            string          `json:"plan,omitempty"`
+	PlanUntil       string          `json:"plan_until,omitempty"`
+	ProjectID       string          `json:"project_id,omitempty"`
+	Sandbox         string          `json:"sandbox"`
+	Checkpoints     bool            `json:"checkpoints"`
+	CheckpointCount int             `json:"checkpoint_count"`
+	CachedApprovals int             `json:"cached_approvals"`
+	Keepalive       bool            `json:"keepalive"`
+	VerifyCommand   string          `json:"verify_command,omitempty"`
+	MCPTools        int             `json:"mcp_tools"`
+	ConfigPath      string          `json:"config_path,omitempty"`
+	Version         string          `json:"version,omitempty"`
 }
 
 // StreamNotification forwards incremental provider stream events to clients.

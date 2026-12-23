@@ -29,8 +29,8 @@ func Presets() []ProviderPreset {
 			Provider:     "codex",
 			OAuth:        true,
 			Group:        "subscription",
-			Models:       []string{"gpt-5.4", "gpt-5.4-mini", "gpt-5.6", "gpt-5.6-codex"},
-			DefaultModel: "gpt-5.4",
+			Models:       []string{"gpt-6-astra", "gpt-5.6-luna"},
+			DefaultModel: "gpt-6-astra",
 		},
 		{
 			ID:           "antigravity",
@@ -40,7 +40,7 @@ func Presets() []ProviderPreset {
 			Provider:     "antigravity",
 			OAuth:        true,
 			Group:        "subscription",
-			Models:       []string{"gemini-3-flash", "gemini-3-pro", "claude-sonnet-4-6", "claude-opus-4-6-thinking"},
+			Models:       []string{"gemini-3-flash", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-4-hydrogen-xhigh", "gemini-helium-xhigh"},
 			DefaultModel: "gemini-3-flash",
 		},
 		{

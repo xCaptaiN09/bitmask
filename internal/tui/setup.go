@@ -107,9 +107,9 @@ var accentChoices = []struct {
 	name string
 	hex  string
 }{
-	{"violet", "violet (default)", "#a78bfa"},
+	{"emerald", "emerald (default)", "#34d399"},
 	{"cyan", "cyan", "#38bdf8"},
-	{"emerald", "emerald", "#34d399"},
+	{"violet", "violet", "#a78bfa"},
 	{"amber", "amber", "#fbbf24"},
 	{"rose", "rose", "#fb7185"},
 }

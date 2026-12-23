@@ -40,6 +40,8 @@ type Client interface {
 	SetSandbox(ctx context.Context, mode string) (protocol.SandboxSetResult, error)
 	Fork(ctx context.Context) (protocol.SessionSnapshot, error)
 	ListMCP(ctx context.Context) (protocol.MCPListResult, error)
+	ListModels(ctx context.Context) (protocol.ModelsListResult, error)
+	Status(ctx context.Context) (protocol.StatusResult, error)
 	Shutdown(ctx context.Context) error
 }
 
@@ -100,21 +102,22 @@ type slashSpec struct {
 }
 
 var slashCommands = []slashSpec{
+	{name: "/model", hint: "[id] pick from your plan"},
 	{name: "/effort", hint: "<low|medium|high|max>", arg: true},
-	{name: "/model", hint: "<id>", arg: true},
 	{name: "/mode", hint: "<frontier|guided>", arg: true},
-	{name: "/handoff", hint: "[model]", arg: true},
-	{name: "/new", hint: "fresh session"},
-	{name: "/resume", hint: "[id]", arg: true},
+	{name: "/status", hint: "account, plan, usage, safety"},
 	{name: "/cost", hint: "token & USD summary"},
-	{name: "/approvals", hint: "[list|clear]", arg: true},
-	{name: "/init", hint: "create AGENTS.md"},
-	{name: "/export", hint: "[path] markdown transcript", arg: true},
+	{name: "/handoff", hint: "[model] compact into child session", arg: true},
+	{name: "/new", hint: "fresh session"},
+	{name: "/resume", hint: "[id] pick a saved session", arg: true},
+	{name: "/fork", hint: "branch session from current state"},
 	{name: "/undo", hint: "revert last turn's file changes"},
 	{name: "/checkpoints", hint: "list worktree snapshots"},
-	{name: "/fork", hint: "branch session from current state"},
-	{name: "/mcp", hint: "list MCP server tools"},
+	{name: "/approvals", hint: "[list|clear] cached bash approvals", arg: true},
 	{name: "/sandbox", hint: "<off|workspace-write|read-only>", arg: true},
+	{name: "/mcp", hint: "list MCP server tools"},
+	{name: "/init", hint: "create AGENTS.md"},
+	{name: "/export", hint: "[path] markdown transcript", arg: true},
 	{name: "/setup", hint: "provider & key wizard"},
 	{name: "/clear", hint: "clear viewport only"},
 	{name: "/help", hint: "list commands"},
@@ -129,6 +132,8 @@ type actionResultMsg struct {
 	confirm     *pendingConfirm
 	resumeList  []session.SessionMeta
 	openResume  bool
+	modelList   *protocol.ModelsListResult
+	openModels  bool
 	shouldQuit  bool
 }
 
@@ -164,6 +169,13 @@ type Model struct {
 	resumeOpen      bool
 	resumeItems     []session.SessionMeta
 	resumeIdx       int
+	modelOpen       bool
+	modelItems      []protocol.ModelInfo
+	modelIdx        int
+	modelSource     string
+	slashIdx        int
+	slashDismissed  bool
+	dark            bool
 	RequestedSetup  bool
 }
 
@@ -198,14 +210,15 @@ func New(cfg Config) Model {
 		input:        ta,
 		snap:         cfg.InitialSnap,
 		histIdx:      -1,
+		dark:         true,
 	}
 }
 
-// accentHexFor maps a named accent to its dark-theme hex ("" = default violet).
+// accentHexFor maps a named accent to its hex ("" = default emerald).
 func accentHexFor(name string) string {
 	for _, ac := range accentChoices {
 		if ac.id == name {
-			if name == "violet" {
+			if name == "emerald" {
 				return ""
 			}
 			return ac.hex
@@ -246,6 +259,7 @@ func waitProtoCmd(ch <-chan protocol.Message) tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
+		m.dark = msg.IsDark()
 		m.styles = newStyles(msg.IsDark(), m.accent)
 		m.input.SetStyles(m.styles.textarea)
 		m.refreshViewport(false)
@@ -304,6 +318,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.resumeIdx = 0
 			m.resumeOpen = true
 		}
+		if msg.openModels && msg.modelList != nil {
+			m.modelItems = msg.modelList.Models
+			m.modelSource = msg.modelList.Source
+			m.modelIdx = 0
+			for i, mi := range m.modelItems {
+				if mi.ID == m.snap.Model {
+					m.modelIdx = i
+					break
+				}
+			}
+			m.modelOpen = true
+		}
 		if msg.err != nil {
 			m.entries = append(m.entries, transcriptEntry{kind: entryToolError, text: "error: " + msg.err.Error()})
 		} else if msg.note != "" {
@@ -325,6 +351,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.resumeOpen {
 			return m.handleResumeKey(msg)
+		}
+		if m.modelOpen {
+			return m.handleModelKey(msg)
 		}
 		return m.handleInputKey(msg)
 	}
@@ -422,6 +451,7 @@ func (m Model) handleResumeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	palette := m.paletteMatches()
 	switch msg.String() {
 	case "ctrl+c":
 		if m.snap.TurnActive {
@@ -438,7 +468,25 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "shift+enter", "alt+enter":
 		m.input.InsertRune('\n')
 		return m, nil
+	case "esc":
+		if len(palette) > 0 {
+			m.slashDismissed = true
+			m.resizeLayout()
+			return m, nil
+		}
 	case "tab":
+		if len(palette) > 0 {
+			sc := palette[m.slashIdx]
+			if sc.arg {
+				m.input.SetValue(sc.name + " ")
+			} else {
+				m.input.SetValue(sc.name)
+			}
+			m.input.CursorEnd()
+			m.slashIdx = 0
+			m.resizeLayout()
+			return m, nil
+		}
 		if completed, ok := completeSlash(m.input.Value()); ok {
 			m.input.SetValue(completed)
 			m.input.CursorEnd()
@@ -446,6 +494,12 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case "up":
+		if len(palette) > 0 {
+			if m.slashIdx > 0 {
+				m.slashIdx--
+			}
+			return m, nil
+		}
 		if m.input.Line() == 0 && len(m.history) > 0 {
 			if m.histIdx == -1 {
 				m.histDraft = m.input.Value()
@@ -458,6 +512,12 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 	case "down":
+		if len(palette) > 0 {
+			if m.slashIdx < len(palette)-1 {
+				m.slashIdx++
+			}
+			return m, nil
+		}
 		if m.histIdx >= 0 && m.input.Line() == m.input.LineCount()-1 {
 			if m.histIdx < len(m.history)-1 {
 				m.histIdx++
@@ -471,9 +531,24 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		raw := strings.TrimSpace(m.input.Value())
+		if len(palette) > 0 && raw != palette[m.slashIdx].name {
+			sc := palette[m.slashIdx]
+			if sc.arg {
+				m.input.SetValue(sc.name + " ")
+				m.input.CursorEnd()
+				m.slashIdx = 0
+				m.resizeLayout()
+				return m, nil
+			}
+			m.input.Reset()
+			m.slashIdx = 0
+			return m.handleSlashCommand(sc.name)
+		}
 		m.input.Reset()
 		m.histIdx = -1
 		m.histDraft = ""
+		m.slashIdx = 0
+		m.slashDismissed = false
 		if raw == "" {
 			return m, nil
 		}
@@ -502,13 +577,66 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.submitTurnCmd(raw)
 	}
 
-	prevSlash := len(matchingSlash(m.input.Value())) > 0
+	prevVal := m.input.Value()
+	prevPalette := len(palette) > 0
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	if (len(matchingSlash(m.input.Value())) > 0) != prevSlash {
+	if m.input.Value() != prevVal {
+		m.slashIdx = 0
+		m.slashDismissed = false
+	}
+	if (len(m.paletteMatches()) > 0) != prevPalette {
 		m.resizeLayout()
 	}
 	return m, cmd
+}
+
+// paletteMatches returns the slash palette entries for the current input,
+// or nil when the palette is dismissed or the input is not a bare slash prefix.
+func (m Model) paletteMatches() []slashSpec {
+	if m.slashDismissed {
+		return nil
+	}
+	return matchingSlash(m.input.Value())
+}
+
+func (m Model) handleModelKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "q":
+		m.modelOpen = false
+		return m, nil
+	case "up", "k":
+		if m.modelIdx > 0 {
+			m.modelIdx--
+		}
+		return m, nil
+	case "down", "j":
+		if m.modelIdx < len(m.modelItems)-1 {
+			m.modelIdx++
+		}
+		return m, nil
+	case "enter":
+		if len(m.modelItems) == 0 {
+			m.modelOpen = false
+			return m, nil
+		}
+		mi := m.modelItems[m.modelIdx]
+		if !mi.Available {
+			note := "locked: " + mi.ID
+			if mi.LockedNote != "" {
+				note += " — " + mi.LockedNote
+			}
+			m.modelOpen = false
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: note})
+			m.resizeLayout()
+			m.refreshViewport(true)
+			return m, nil
+		}
+		m.modelOpen = false
+		return m, m.setModelCmd(mi.ID, false)
+	default:
+		return m, nil
+	}
 }
 
 func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
@@ -518,10 +646,13 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 
 	switch cmdName {
 	case "/help":
-		m.entries = append(m.entries, transcriptEntry{
-			kind: entryNote,
-			text: "/effort <low|medium|high|max>  /model <id>  /mode <frontier|guided>  /handoff [model]  /new  /resume [id]  /cost  /approvals [list|clear]  /init  /export [path]  /undo  /checkpoints  /sandbox <mode>  /setup  /clear  /quit\n! <command> runs a shell command directly · @path attaches a file or image",
-		})
+		var b strings.Builder
+		b.WriteString("commands:")
+		for _, sc := range slashCommands {
+			fmt.Fprintf(&b, "\n  %-14s %s", sc.name, sc.hint)
+		}
+		b.WriteString("\n! <command> runs a shell command directly · @path attaches a file or image · / opens this palette")
+		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: b.String()})
 		m.refreshViewport(true)
 		return m, nil
 	case "/setup":
@@ -543,12 +674,17 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		}
 		return m, m.setEffortCmd(args[0], false)
 	case "/model":
+		if len(args) == 0 {
+			return m, m.listModelsCmd()
+		}
 		if len(args) != 1 {
-			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /model <id>"})
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /model [id] — bare /model opens the plan picker"})
 			m.refreshViewport(true)
 			return m, nil
 		}
 		return m, m.setModelCmd(args[0], false)
+	case "/status":
+		return m, m.statusCmd()
 	case "/mode":
 		if len(args) != 1 {
 			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /mode <frontier|guided>"})
@@ -716,10 +852,16 @@ func (m *Model) flushStreamBuf() {
 
 func (m *Model) resizeLayout() {
 	promptRows := 0
-	if m.pendingApproval != nil || m.pendingConfirm != nil || len(matchingSlash(m.input.Value())) > 0 {
+	if m.pendingApproval != nil || m.pendingConfirm != nil {
 		promptRows = 1
 	}
-	// header (2) + rule (1) + promptBar (0|1) + rule (1) + textarea (3)
+	if pm := m.paletteMatches(); len(pm) > 0 {
+		rows := 1 + min(len(pm), 6)
+		if rows > promptRows {
+			promptRows = rows
+		}
+	}
+	// header (2) + rule (1) + promptBar/palette (0|n) + rule (1) + textarea (3)
 	vpHeight := m.height - 7 - promptRows
 	if vpHeight < 3 {
 		vpHeight = 3
@@ -1090,6 +1232,65 @@ func (m Model) sandboxCmd(mode string) tea.Cmd {
 			note += " — " + res.Note
 		}
 		return actionResultMsg{note: note}
+	}
+}
+
+func (m Model) listModelsCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		res, err := m.client.ListModels(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		if len(res.Models) == 0 {
+			note := "no models listed for " + res.Provider
+			if res.Note != "" {
+				note += " (" + res.Note + ")"
+			}
+			return actionResultMsg{note: note}
+		}
+		return actionResultMsg{modelList: &res, openModels: true}
+	}
+}
+
+func (m Model) statusCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		st, err := m.client.Status(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		s := st.Snapshot
+		var b strings.Builder
+		fmt.Fprintf(&b, "bitmask %s · provider %s", st.Version, st.Provider)
+		if st.BaseURL != "" {
+			fmt.Fprintf(&b, " · %s", st.BaseURL)
+		}
+		fmt.Fprintf(&b, "\nauth: %s", st.AuthMethod)
+		if st.AccountEmail != "" {
+			fmt.Fprintf(&b, " · %s", st.AccountEmail)
+		}
+		if st.Plan != "" {
+			fmt.Fprintf(&b, " · plan: %s", st.Plan)
+		}
+		if st.PlanUntil != "" {
+			fmt.Fprintf(&b, " (active until %s)", st.PlanUntil)
+		}
+		if st.ProjectID != "" {
+			fmt.Fprintf(&b, " · project: %s", st.ProjectID)
+		}
+		fmt.Fprintf(&b, "\nsession %s · %s · %s · effort %s · turns %d", shortID(s.SessionID), s.Mode, s.Model, s.Effort, s.Turns)
+		fmt.Fprintf(&b, "\ncontext %s/%s · cache %s %.0f%% · cost $%.4f", fmtTokens(s.LastPromptTokens), fmtTokens(s.ContextWindow), s.CacheState, s.CacheHitRatio*100, s.CostUSD)
+		fmt.Fprintf(&b, "\nsandbox %s · checkpoints %v (%d) · cached approvals %d · mcp tools %d", st.Sandbox, st.Checkpoints, st.CheckpointCount, st.CachedApprovals, st.MCPTools)
+		if st.Keepalive {
+			b.WriteString(" · keepalive on")
+		}
+		if st.VerifyCommand != "" {
+			fmt.Fprintf(&b, "\nverify: %s", st.VerifyCommand)
+		}
+		return actionResultMsg{note: b.String()}
 	}
 }
 

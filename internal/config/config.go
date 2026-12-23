@@ -205,12 +205,33 @@ func DefaultModel(providerName string) string {
 	case "gemini":
 		return "gemini-2.5-flash"
 	case "codex":
-		return "gpt-5.4"
+		return "gpt-6-astra"
 	case "antigravity":
 		return "gemini-3-flash"
 	default:
 		return defaultAnthropicModel
 	}
+}
+
+// ModelsFor returns the static preset model list matching cfg's provider
+// family and base URL. Used as the /model fallback when the provider has no
+// live catalog or the catalog request fails.
+func ModelsFor(cfg Config) []string {
+	family := strings.ToLower(strings.TrimSpace(cfg.Provider))
+	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	var fallback []string
+	for _, p := range Presets() {
+		if p.Provider != family || len(p.Models) == 0 {
+			continue
+		}
+		if strings.TrimRight(p.BaseURL, "/") == base {
+			return p.Models
+		}
+		if p.BaseURL == "" && fallback == nil {
+			fallback = p.Models
+		}
+	}
+	return fallback
 }
 
 // ValidateEffort checks that effort is one of low, medium, high, or max.

@@ -15,6 +15,10 @@ import (
 
 const defaultCodexBaseURL = "https://chatgpt.com/backend-api/codex"
 
+// codexClientVersion is the client version advertised to the subscription
+// backend; the model catalog gates some slugs on minimal_client_version.
+const codexClientVersion = "0.153.0"
+
 // CodexConfig configures the ChatGPT subscription Responses API client.
 type CodexConfig struct {
 	BaseURL    string
@@ -257,6 +261,7 @@ func (c *CodexClient) Stream(ctx context.Context, req StreamRequest, onEvent fun
 	httpReq.Header.Set("Accept", "text/event-stream")
 	httpReq.Header.Set("OpenAI-Beta", "responses=experimental")
 	httpReq.Header.Set("originator", c.originator)
+	httpReq.Header.Set("version", codexClientVersion)
 	if c.auth != nil {
 		if err := c.auth.Apply(ctx, httpReq); err != nil {
 			return StreamResult{}, err

@@ -273,6 +273,18 @@ func (c *Client) ListMCP(ctx context.Context) (protocol.MCPListResult, error) {
 	return out, err
 }
 
+func (c *Client) ListModels(ctx context.Context) (protocol.ModelsListResult, error) {
+	var out protocol.ModelsListResult
+	err := c.Call(ctx, protocol.MethodModelsList, nil, &out)
+	return out, err
+}
+
+func (c *Client) Status(ctx context.Context) (protocol.StatusResult, error) {
+	var out protocol.StatusResult
+	err := c.Call(ctx, protocol.MethodStatusGet, nil, &out)
+	return out, err
+}
+
 func (c *Client) Shutdown(ctx context.Context) error {
 	return c.Call(ctx, protocol.MethodShutdown, nil, nil)
 }
