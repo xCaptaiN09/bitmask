@@ -139,6 +139,17 @@ type anthropicToolResultWire struct {
 	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
+type anthropicImageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
+}
+
+type anthropicImageWire struct {
+	Type   session.BlockType    `json:"type"`
+	Source anthropicImageSource `json:"source"`
+}
+
 func (b anthropicBlk) MarshalJSON() ([]byte, error) {
 	switch b.block.Type {
 	case session.BlockText:
@@ -180,6 +191,15 @@ func (b anthropicBlk) MarshalJSON() ([]byte, error) {
 			Content:      b.block.Content,
 			IsError:      b.block.IsError,
 			CacheControl: b.cacheControl,
+		})
+	case session.BlockImage:
+		return marshalCanonicalJSON(anthropicImageWire{
+			Type: b.block.Type,
+			Source: anthropicImageSource{
+				Type:      "base64",
+				MediaType: b.block.MediaType,
+				Data:      b.block.ImageData,
+			},
 		})
 	default:
 		return nil, fmt.Errorf("unsupported anthropic content block type %q", b.block.Type)

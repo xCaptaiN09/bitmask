@@ -33,6 +33,9 @@ const (
 	MethodApprovalsList   = "approvals.list"
 	MethodApprovalsClear  = "approvals.clear"
 	MethodApprovalRespond = "approval.respond"
+	MethodShellRun        = "shell.run"
+	MethodAgentsInit      = "agents.init"
+	MethodSessionExport   = "session.export"
 	MethodShutdown        = "shutdown"
 )
 
@@ -212,6 +215,34 @@ type ApprovalRespondParams struct {
 // AckResult is a minimal boolean acknowledgement payload.
 type AckResult struct {
 	OK bool `json:"ok"`
+}
+
+// ShellRunParams runs a human-typed shell command (! passthrough).
+type ShellRunParams struct {
+	Command string `json:"command"`
+}
+
+// ShellRunResult returns the command output.
+type ShellRunResult struct {
+	Output  string `json:"output"`
+	IsError bool   `json:"is_error,omitempty"`
+}
+
+// InitDocResult reports the AGENTS.md path and whether it was created.
+type InitDocResult struct {
+	Path    string `json:"path"`
+	Created bool   `json:"created"`
+}
+
+// ExportParams selects an export destination (empty = default path).
+type ExportParams struct {
+	Path string `json:"path,omitempty"`
+}
+
+// ExportResult reports the written transcript path and size.
+type ExportResult struct {
+	Path  string `json:"path"`
+	Bytes int    `json:"bytes"`
 }
 
 // StreamNotification forwards incremental provider stream events to clients.

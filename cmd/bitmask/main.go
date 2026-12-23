@@ -33,6 +33,9 @@ func main() {
 	}
 }
 
+// version is overridden at release build time via -ldflags.
+var version = "0.2.0-dev"
+
 func run(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -46,6 +49,9 @@ func run(args []string) error {
 			return cmdEval(args[1:])
 		case "setup":
 			return cmdSetup(args[1:])
+		case "version", "--version", "-v":
+			fmt.Println("bitmask " + version)
+			return nil
 		}
 	}
 	return cmdDefault(args)
@@ -287,18 +293,30 @@ func cmdRun(args []string) error {
 	cf := bindCommonFlags(fs, base)
 	cont := fs.Bool("continue", false, "resume latest session in current repo")
 	resumeID := fs.String("resume", "", "resume session by ID")
+	printMode := fs.Bool("p", false, "print mode (headless, same as run)")
+	outputFormat := fs.String("output-format", "text", "output format: text, json, stream-json")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	_ = printMode
 	prompt := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if prompt == "" || prompt == "-" {
+		if !term.IsTerminal(os.Stdin.Fd()) {
+			raw, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				return err
+			}
+			prompt = strings.TrimSpace(string(raw))
+		}
+	}
 	if prompt == "" {
-		return errors.New("usage: bitmask run [flags] <prompt>")
+		return errors.New("usage: bitmask run [flags] <prompt> (or pipe prompt via stdin)")
 	}
 	cfg, err := cf.toConfig(fs, base)
 	if err != nil {
 		return err
 	}
-	return runHeadless(cfg, *cont, *resumeID, prompt)
+	return runHeadless(cfg, *cont, *resumeID, prompt, *outputFormat)
 }
 
 func runInteractiveSetup(cfgPath string) (cancelled bool, err error) {
@@ -380,6 +398,8 @@ func cmdDefault(args []string) error {
 	cf := bindCommonFlags(fs, base)
 	cont := fs.Bool("continue", false, "resume latest session in current repo")
 	resumeID := fs.String("resume", "", "resume session by ID")
+	printMode := fs.Bool("p", false, "print mode: run one prompt headlessly and exit")
+	outputFormat := fs.String("output-format", "text", "output format: text, json, stream-json")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -387,8 +407,18 @@ func cmdDefault(args []string) error {
 	if err != nil {
 		return err
 	}
-	if prompt := strings.TrimSpace(strings.Join(fs.Args(), " ")); prompt != "" {
-		return runHeadless(cfg, *cont, *resumeID, prompt)
+	prompt := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if (prompt == "" || prompt == "-") && (*printMode || !term.IsTerminal(os.Stdin.Fd())) {
+		if !term.IsTerminal(os.Stdin.Fd()) {
+			raw, err := io.ReadAll(os.Stdin)
+			if err != nil {
+				return err
+			}
+			prompt = strings.TrimSpace(string(raw))
+		}
+	}
+	if prompt != "" && prompt != "-" {
+		return runHeadless(cfg, *cont, *resumeID, prompt, *outputFormat)
 	}
 
 	return runTUI(cfg, *cont, *resumeID)
@@ -483,7 +513,12 @@ func runTUI(cfg config.Config, cont bool, resumeID string) error {
 	return nil
 }
 
-func runHeadless(cfg config.Config, cont bool, resumeID, prompt string) error {
+func runHeadless(cfg config.Config, cont bool, resumeID, prompt, outputFormat string) error {
+	switch outputFormat {
+	case "text", "json", "stream-json":
+	default:
+		return fmt.Errorf("invalid --output-format %q (expected text, json, stream-json)", outputFormat)
+	}
 	store := session.NewStore(cfg.SessionsDir)
 	if cont && resumeID == "" {
 		meta, ok, err := store.LatestForRepo(cfg.WorkDir)
@@ -514,13 +549,23 @@ func runHeadless(cfg config.Config, cont bool, resumeID, prompt string) error {
 	}()
 
 	turnDone := make(chan protocol.TurnDoneNotification, 1)
+	var textBuf strings.Builder
 	var client *engine.Client
 	client = engine.NewClient(s2cR, c2sW, func(msg protocol.Message) {
+		if outputFormat == "stream-json" && msg.Method != "" {
+			if raw, err := protocol.MarshalJSON(msg); err == nil {
+				_, _ = os.Stdout.Write(raw)
+				_, _ = os.Stdout.WriteString("\n")
+			}
+		}
 		switch msg.Method {
 		case protocol.NotifyStream:
 			var sn protocol.StreamNotification
 			if json.Unmarshal(msg.Params, &sn) == nil && sn.Type == "text_delta" {
-				_, _ = os.Stdout.WriteString(sn.Text)
+				textBuf.WriteString(sn.Text)
+				if outputFormat == "text" {
+					_, _ = os.Stdout.WriteString(sn.Text)
+				}
 			}
 		case protocol.NotifyApprovalRequest:
 			var ar protocol.ApprovalRequestNotification
@@ -586,12 +631,48 @@ func runHeadless(cfg config.Config, cont bool, resumeID, prompt string) error {
 	_ = c2sW.Close()
 	<-srvDone
 
-	fmt.Println()
-	fmt.Fprintf(os.Stderr, "[session=%s mode=%s model=%s effort=%s cache=%s hit=%.0f%% ctx=%d/%d cost=$%.4f]\n",
-		snap.SessionID, snap.Mode, snap.Model, snap.Effort, td.Cost.CacheState, td.Cost.CacheHitRatio*100,
-		td.Cost.LastPromptTokens, td.Cost.ContextWindow, td.Cost.CostUSD)
+	switch outputFormat {
+	case "json":
+		out := headlessResult{
+			SessionID:  snap.SessionID,
+			Model:      snap.Model,
+			Mode:       string(snap.Mode),
+			Text:       textBuf.String(),
+			StopReason: td.StopReason,
+			Cancelled:  td.Cancelled,
+			Error:      td.Error,
+			CostUSD:    td.Cost.CostUSD,
+			Turns:      td.Cost.Turns,
+			CacheHit:   td.Cost.CacheHitRatio,
+		}
+		raw, err := protocol.MarshalJSON(out)
+		if err != nil {
+			return err
+		}
+		_, _ = os.Stdout.Write(raw)
+		_, _ = os.Stdout.WriteString("\n")
+	case "text":
+		fmt.Println()
+		fmt.Fprintf(os.Stderr, "[session=%s mode=%s model=%s effort=%s cache=%s hit=%.0f%% ctx=%d/%d cost=$%.4f]\n",
+			snap.SessionID, snap.Mode, snap.Model, snap.Effort, td.Cost.CacheState, td.Cost.CacheHitRatio*100,
+			td.Cost.LastPromptTokens, td.Cost.ContextWindow, td.Cost.CostUSD)
+	}
 	if td.Error != "" {
 		return errors.New(td.Error)
 	}
 	return nil
+}
+
+// headlessResult is the single JSON object emitted by --output-format json.
+type headlessResult struct {
+	SessionID  string  `json:"session_id"`
+	Model      string  `json:"model"`
+	Mode       string  `json:"mode"`
+	Text       string  `json:"text"`
+	StopReason string  `json:"stop_reason,omitempty"`
+	Cancelled  bool    `json:"cancelled,omitempty"`
+	Error      string  `json:"error,omitempty"`
+	CostUSD    float64 `json:"cost_usd"`
+	Turns      int     `json:"turns"`
+	CacheHit   float64 `json:"cache_hit_ratio"`
 }

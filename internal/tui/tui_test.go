@@ -26,6 +26,8 @@ type fakeClient struct {
 	resumedID     string
 	clearedAppr   int
 	sessions      []session.SessionMeta
+	shellCmds     []string
+	exportPath    string
 }
 
 func (f *fakeClient) StartSession(context.Context, protocol.SessionStartParams) (protocol.SessionSnapshot, error) {
@@ -91,6 +93,17 @@ func (f *fakeClient) RespondApproval(_ context.Context, reqID string, approved, 
 	f.approvalOK = approved
 	f.approvalCache = cache
 	return nil
+}
+func (f *fakeClient) RunShell(_ context.Context, command string) (protocol.ShellRunResult, error) {
+	f.shellCmds = append(f.shellCmds, command)
+	return protocol.ShellRunResult{Output: "ok"}, nil
+}
+func (f *fakeClient) InitAgentsDoc(context.Context) (protocol.InitDocResult, error) {
+	return protocol.InitDocResult{Path: "/repo/AGENTS.md", Created: true}, nil
+}
+func (f *fakeClient) ExportSession(_ context.Context, path string) (protocol.ExportResult, error) {
+	f.exportPath = path
+	return protocol.ExportResult{Path: "/repo/out.md", Bytes: 100}, nil
 }
 func (f *fakeClient) Shutdown(context.Context) error {
 	f.shutdown++

@@ -32,6 +32,9 @@ type Client interface {
 	ListApprovals(ctx context.Context) ([]protocol.ApprovalEntry, error)
 	ClearApprovals(ctx context.Context) error
 	RespondApproval(ctx context.Context, reqID string, approved, cache bool) error
+	RunShell(ctx context.Context, command string) (protocol.ShellRunResult, error)
+	InitAgentsDoc(ctx context.Context) (protocol.InitDocResult, error)
+	ExportSession(ctx context.Context, path string) (protocol.ExportResult, error)
 	Shutdown(ctx context.Context) error
 }
 
@@ -99,6 +102,8 @@ var slashCommands = []slashSpec{
 	{name: "/resume", hint: "[id]", arg: true},
 	{name: "/cost", hint: "token & USD summary"},
 	{name: "/approvals", hint: "[list|clear]", arg: true},
+	{name: "/init", hint: "create AGENTS.md"},
+	{name: "/export", hint: "[path] markdown transcript", arg: true},
 	{name: "/setup", hint: "provider & key wizard"},
 	{name: "/clear", hint: "clear viewport only"},
 	{name: "/help", hint: "list commands"},
@@ -159,7 +164,7 @@ func New(cfg Config) Model {
 
 	ta := textarea.New()
 	ta.Prompt = "▎ "
-	ta.Placeholder = "Message 8itmask or /help"
+	ta.Placeholder = "Message bitmask or /help · @file · !shell"
 	ta.ShowLineNumbers = false
 	ta.SetWidth(78)
 	ta.SetHeight(3)
@@ -452,6 +457,12 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if strings.HasPrefix(raw, "/") {
 			return m.handleSlashCommand(raw)
 		}
+		if strings.HasPrefix(raw, "!") && len(raw) > 1 {
+			cmd := strings.TrimSpace(raw[1:])
+			m.entries = append(m.entries, transcriptEntry{kind: entryUser, text: "$ " + cmd})
+			m.refreshViewport(true)
+			return m, m.shellCmd(cmd)
+		}
 		m.entries = append(m.entries, transcriptEntry{kind: entryUser, text: raw})
 		m.streamBuf.Reset()
 		m.thinkingChars = 0
@@ -483,7 +494,7 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 	case "/help":
 		m.entries = append(m.entries, transcriptEntry{
 			kind: entryNote,
-			text: "/effort <low|medium|high|max>  /model <id>  /mode <frontier|guided>  /handoff [model]  /new  /resume [id]  /cost  /approvals [list|clear]  /setup  /clear  /quit",
+			text: "/effort <low|medium|high|max>  /model <id>  /mode <frontier|guided>  /handoff [model]  /new  /resume [id]  /cost  /approvals [list|clear]  /init  /export [path]  /setup  /clear  /quit\n! <command> runs a shell command directly · @path attaches a file or image",
 		})
 		m.refreshViewport(true)
 		return m, nil
@@ -534,6 +545,14 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m, m.listSessionsCmd()
 	case "/cost":
 		return m, m.costCmd()
+	case "/init":
+		return m, m.initDocCmd()
+	case "/export":
+		path := ""
+		if len(args) > 0 {
+			path = args[0]
+		}
+		return m, m.exportCmd(path)
 	case "/approvals":
 		if len(args) > 0 && strings.ToLower(args[0]) == "clear" {
 			return m, m.clearApprovalsCmd()
@@ -893,6 +912,49 @@ func (m Model) clearApprovalsCmd() tea.Cmd {
 			return actionResultMsg{err: err}
 		}
 		return actionResultMsg{note: "cleared cached bash approvals"}
+	}
+}
+
+func (m Model) initDocCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.InitAgentsDoc(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		if res.Created {
+			return actionResultMsg{note: "created " + res.Path + " — edit it, then /new to load it into the session"}
+		}
+		return actionResultMsg{note: "already exists: " + res.Path}
+	}
+}
+
+func (m Model) exportCmd(path string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.ExportSession(ctx, path)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		return actionResultMsg{note: fmt.Sprintf("exported %s (%d bytes)", res.Path, res.Bytes)}
+	}
+}
+
+func (m Model) shellCmd(command string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.RunShell(ctx, command)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		out := strings.TrimRight(res.Output, "\n")
+		if out == "" {
+			out = "(no output)"
+		}
+		return actionResultMsg{note: out}
 	}
 }
 

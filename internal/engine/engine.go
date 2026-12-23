@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/xCaptaiN09/bitmask/internal/config"
+	"github.com/xCaptaiN09/bitmask/internal/contextdocs"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
 	"github.com/xCaptaiN09/bitmask/internal/provider"
 	"github.com/xCaptaiN09/bitmask/internal/session"
@@ -262,6 +263,14 @@ func (e *Engine) startSessionLocked(params protocol.SessionStartParams, parentID
 	sysBlocks, err := tools.SystemBlocks(mode)
 	if err != nil {
 		return protocol.SessionSnapshot{}, err
+	}
+	globalDir := ""
+	if e.cfg.ConfigPath != "" {
+		globalDir = filepath.Dir(e.cfg.ConfigPath)
+	}
+	cwd, _ := os.Getwd()
+	if instr := contextdocs.SystemText(contextdocs.Load(repoPath, globalDir, cwd)); instr != "" {
+		sysBlocks = append(sysBlocks, session.TextBlock{Type: session.BlockText, Text: instr})
 	}
 	toolDefs, err := tools.ToolsForMode(mode)
 	if err != nil {
@@ -712,7 +721,7 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 
 	if _, err := log.Append(session.Event{
 		Type:        session.EventUserMessage,
-		UserMessage: &session.MessagePayload{Blocks: []session.ContentBlock{{Type: session.BlockText, Text: text}}},
+		UserMessage: &session.MessagePayload{Blocks: expandMentions(text, e.repoPath)},
 	}); err != nil {
 		return "", false, err
 	}

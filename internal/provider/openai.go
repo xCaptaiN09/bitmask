@@ -92,10 +92,22 @@ type openAIToolCallFunc struct {
 
 type openAIMessage struct {
 	Role             string           `json:"role"`
-	Content          *string          `json:"content,omitempty"`
+	Content          any              `json:"content,omitempty"`
 	ReasoningContent string           `json:"reasoning_content,omitempty"`
 	ToolCalls        []openAIToolCall `json:"tool_calls,omitempty"`
 	ToolCallID       string           `json:"tool_call_id,omitempty"`
+}
+
+type openAIImageURL struct {
+	URL string `json:"url"`
+}
+
+// openAIContentPart is one element of a multipart user content array
+// (used only when the message contains images).
+type openAIContentPart struct {
+	Type     string          `json:"type"`
+	Text     string          `json:"text,omitempty"`
+	ImageURL *openAIImageURL `json:"image_url,omitempty"`
 }
 
 type openAIStreamOptions struct {
@@ -148,10 +160,19 @@ func BuildOpenAIChatBody(req StreamRequest, caps ModelCaps, enableCacheKey, enab
 		switch m.Role {
 		case session.RoleUser:
 			var textParts []string
+			var contentParts []openAIContentPart
+			hasImage := false
 			for _, b := range m.Content {
 				switch b.Type {
 				case session.BlockText:
 					textParts = append(textParts, b.Text)
+					contentParts = append(contentParts, openAIContentPart{Type: "text", Text: b.Text})
+				case session.BlockImage:
+					hasImage = true
+					contentParts = append(contentParts, openAIContentPart{
+						Type:     "image_url",
+						ImageURL: &openAIImageURL{URL: "data:" + b.MediaType + ";base64," + b.ImageData},
+					})
 				case session.BlockToolResult:
 					content := b.Content
 					messages = append(messages, openAIMessage{
@@ -161,7 +182,9 @@ func BuildOpenAIChatBody(req StreamRequest, caps ModelCaps, enableCacheKey, enab
 					})
 				}
 			}
-			if len(textParts) > 0 {
+			if hasImage {
+				messages = append(messages, openAIMessage{Role: "user", Content: contentParts})
+			} else if len(textParts) > 0 {
 				joined := strings.Join(textParts, "\n")
 				messages = append(messages, openAIMessage{Role: "user", Content: &joined})
 			}

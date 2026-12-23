@@ -168,11 +168,23 @@ func (r *Registry) execBash(ctx context.Context, req CallRequest) CallResult {
 			timeout = r.bashMax
 		}
 	}
+	return r.runBashCommand(ctx, args.Command, timeout, req.ContextTokens)
+}
 
+// RunUserShell executes a command the human typed directly (TUI ! passthrough).
+// The confirmation gate does not apply: typing the command is the approval.
+func (r *Registry) RunUserShell(ctx context.Context, command string) CallResult {
+	if strings.TrimSpace(command) == "" {
+		return errResult("empty command", "")
+	}
+	return r.runBashCommand(ctx, command, r.bashDefault, 0)
+}
+
+func (r *Registry) runBashCommand(ctx context.Context, command string, timeout time.Duration, contextTokens int) CallResult {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, "sh", "-c", args.Command)
+	cmd := exec.CommandContext(runCtx, "sh", "-c", command)
 	cmd.Dir = r.workDir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -230,7 +242,7 @@ func (r *Registry) execBash(ctx context.Context, req CallRequest) CallResult {
 		meta.ExitCode = &zero
 	}
 
-	content, spillPath, spillErr := r.spill.Apply("bash", req.ContextTokens, output)
+	content, spillPath, spillErr := r.spill.Apply("bash", contextTokens, output)
 	if spillErr != nil {
 		return errResult(fmt.Sprintf("spill error: %v", spillErr), "")
 	}

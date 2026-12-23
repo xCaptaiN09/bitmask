@@ -225,6 +225,24 @@ func (c *Client) RespondApproval(ctx context.Context, reqID string, approved, ca
 	}, nil)
 }
 
+func (c *Client) RunShell(ctx context.Context, command string) (protocol.ShellRunResult, error) {
+	var out protocol.ShellRunResult
+	err := c.Call(ctx, protocol.MethodShellRun, protocol.ShellRunParams{Command: command}, &out)
+	return out, err
+}
+
+func (c *Client) InitAgentsDoc(ctx context.Context) (protocol.InitDocResult, error) {
+	var out protocol.InitDocResult
+	err := c.Call(ctx, protocol.MethodAgentsInit, nil, &out)
+	return out, err
+}
+
+func (c *Client) ExportSession(ctx context.Context, path string) (protocol.ExportResult, error) {
+	var out protocol.ExportResult
+	err := c.Call(ctx, protocol.MethodSessionExport, protocol.ExportParams{Path: path}, &out)
+	return out, err
+}
+
 func (c *Client) Shutdown(ctx context.Context) error {
 	return c.Call(ctx, protocol.MethodShutdown, nil, nil)
 }

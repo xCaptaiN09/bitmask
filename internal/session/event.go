@@ -47,6 +47,7 @@ const (
 	BlockRedactedThinking BlockType = "redacted_thinking"
 	BlockToolUse          BlockType = "tool_use"
 	BlockToolResult       BlockType = "tool_result"
+	BlockImage            BlockType = "image"
 )
 
 // Event is one immutable, hash-chained record in the NDJSON session log.
@@ -115,6 +116,8 @@ type ContentBlock struct {
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   string          `json:"content,omitempty"`
 	IsError   bool            `json:"is_error,omitempty"`
+	MediaType string          `json:"media_type,omitempty"`
+	ImageData string          `json:"image_data,omitempty"`
 }
 
 type textBlockWire struct {
@@ -147,6 +150,12 @@ type toolResultBlockWire struct {
 	IsError   bool      `json:"is_error,omitempty"`
 }
 
+type imageBlockWire struct {
+	Type      BlockType `json:"type"`
+	MediaType string    `json:"media_type"`
+	Data      string    `json:"data"`
+}
+
 // MarshalJSON serializes each content block with an explicit wire struct.
 func (b ContentBlock) MarshalJSON() ([]byte, error) {
 	switch b.Type {
@@ -172,6 +181,8 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 			Content:   b.Content,
 			IsError:   b.IsError,
 		})
+	case BlockImage:
+		return marshalCanonicalJSON(imageBlockWire{Type: b.Type, MediaType: b.MediaType, Data: b.ImageData})
 	default:
 		return nil, fmt.Errorf("unknown content block type %q", b.Type)
 	}
@@ -377,6 +388,18 @@ func validateMessageBlocks(role Role, blocks []ContentBlock) error {
 			}
 			if strings.TrimSpace(b.ToolUseID) == "" {
 				return fmt.Errorf("%s message block[%d]: tool_result missing tool_use_id", role, i)
+			}
+		case BlockImage:
+			if role != RoleUser {
+				return fmt.Errorf("%s message block[%d]: image only allowed for user", role, i)
+			}
+			switch b.MediaType {
+			case "image/png", "image/jpeg", "image/gif", "image/webp":
+			default:
+				return fmt.Errorf("%s message block[%d]: unsupported image media_type %q", role, i, b.MediaType)
+			}
+			if strings.TrimSpace(b.ImageData) == "" {
+				return fmt.Errorf("%s message block[%d]: image missing data", role, i)
 			}
 		default:
 			return fmt.Errorf("%s message block[%d]: unknown type %q", role, i, b.Type)

@@ -188,6 +188,35 @@ func (s *Server) dispatch(ctx context.Context, msg protocol.Message) (protocol.M
 		}
 		return okResp(protocol.AckResult{OK: true}), false
 
+	case protocol.MethodShellRun:
+		var p protocol.ShellRunParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		res, err := s.engine.RunUserShell(ctx, p.Command)
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
+	case protocol.MethodAgentsInit:
+		res, err := s.engine.InitAgentsDoc()
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
+	case protocol.MethodSessionExport:
+		var p protocol.ExportParams
+		if err := unmarshalOptional(msg.Params, &p); err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		res, err := s.engine.ExportMarkdown(p.Path)
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
 	case protocol.MethodShutdown:
 		s.engine.CancelTurn()
 		return okResp(protocol.AckResult{OK: true}), true
