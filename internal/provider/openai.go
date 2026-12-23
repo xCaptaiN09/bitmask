@@ -108,6 +108,12 @@ type openAIContentPart struct {
 	Type     string          `json:"type"`
 	Text     string          `json:"text,omitempty"`
 	ImageURL *openAIImageURL `json:"image_url,omitempty"`
+	File     *openAIFilePart `json:"file,omitempty"`
+}
+
+type openAIFilePart struct {
+	Filename string `json:"filename"`
+	FileData string `json:"file_data"`
 }
 
 type openAIStreamOptions struct {
@@ -172,6 +178,12 @@ func BuildOpenAIChatBody(req StreamRequest, caps ModelCaps, enableCacheKey, enab
 					contentParts = append(contentParts, openAIContentPart{
 						Type:     "image_url",
 						ImageURL: &openAIImageURL{URL: "data:" + b.MediaType + ";base64," + b.ImageData},
+					})
+				case session.BlockDocument:
+					hasImage = true
+					contentParts = append(contentParts, openAIContentPart{
+						Type: "file",
+						File: &openAIFilePart{Filename: b.Name, FileData: "data:" + b.MediaType + ";base64," + b.ImageData},
 					})
 				case session.BlockToolResult:
 					content := b.Content
@@ -336,10 +348,10 @@ type openAIStreamToolDelta struct {
 }
 
 type openAIUsage struct {
-	PromptTokens        int `json:"prompt_tokens"`
-	CompletionTokens    int `json:"completion_tokens"`
+	PromptTokens         int `json:"prompt_tokens"`
+	CompletionTokens     int `json:"completion_tokens"`
 	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"` // DeepSeek / compatible relays
-	PromptTokensDetails *struct {
+	PromptTokensDetails  *struct {
 		CachedTokens int `json:"cached_tokens"`
 	} `json:"prompt_tokens_details"`
 }

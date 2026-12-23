@@ -1,16 +1,23 @@
 package tui
 
-import (
-	"strings"
-
-	"charm.land/lipgloss/v2"
-)
+import "charm.land/lipgloss/v2"
 
 // brandMark is the bitmask glyph: a square with its left half filled — a literal bit mask.
 const brandMark = "◧"
 
-// buildLogo renders the clean typographic wordmark. No ASCII art.
-// fullLogo is the banner line; miniBrand is the compact status-bar brand.
+// wordmarkRows is the three-line block wordmark. Half-block glyphs keep it
+// compact and geometric — a clean modern banner, not ASCII art.
+var wordmarkRows = [3]string{
+	"█    ▀  █  █▄ ▄█ ▄██▄ ▄██▀ █ ▄▀",
+	"█▀▀▄ █ ▀█▀ █▀█▀█ █▄▄█  ██▄ █▄▀ ",
+	"█▄▄▀ █  █▄ █   █ █  █ ▀██▀ █  █",
+}
+
+// markRows is the logo mark at banner scale: a left-filled slab, three rows tall.
+var markRows = [3]string{"█▌", "█▌", "█▌"}
+
+// buildLogo renders the banner wordmark (three lines) and the compact
+// status-bar brand (one line).
 func buildLogo(isDark bool, accent string) (fullLogo, miniBrand string) {
 	ld := lipgloss.LightDark(isDark)
 	if accent == "" {
@@ -22,11 +29,11 @@ func buildLogo(isDark bool, accent string) (fullLogo, miniBrand string) {
 	mark := lipgloss.NewStyle().Foreground(lipgloss.Color(accent)).Bold(true)
 	word := lipgloss.NewStyle().Foreground(ld(lipgloss.Color("#0f172a"), lipgloss.Color("#ffffff"))).Bold(true)
 
-	var b strings.Builder
-	b.WriteString(mark.Render(brandMark))
-	b.WriteString(" ")
-	b.WriteString(word.Render("bitmask"))
-	fullLogo = b.String()
+	rows := make([]string, 3)
+	for i := range rows {
+		rows[i] = mark.Render(markRows[i]) + "  " + word.Render(wordmarkRows[i])
+	}
+	fullLogo = rows[0] + "\n" + rows[1] + "\n" + rows[2]
 	miniBrand = mark.Render(brandMark) + " " + word.Render("bitmask")
 	return fullLogo, miniBrand
 }

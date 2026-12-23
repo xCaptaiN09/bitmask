@@ -107,24 +107,24 @@ type SessionListResult struct {
 
 // SessionSnapshot summarizes the active session state for status bars and clients.
 type SessionSnapshot struct {
-	SessionID           string       `json:"session_id"`
-	RepoPath            string       `json:"repo_path,omitempty"`
-	Mode                session.Mode `json:"mode"`
-	Provider            string       `json:"provider"`
-	Model               string       `json:"model"`
-	Effort              string       `json:"effort"`
-	Turns               int          `json:"turns"`
-	EventCount          int          `json:"event_count"`
-	CacheState          string       `json:"cache_state"`
-	CacheTTLRemainSec   int          `json:"cache_ttl_remain_sec,omitempty"`
-	LastPromptTokens    int          `json:"last_prompt_tokens,omitempty"`
-	ContextWindow       int          `json:"context_window,omitempty"`
-	CostUSD             float64      `json:"cost_usd,omitempty"`
-	CacheHitRatio       float64      `json:"cache_hit_ratio,omitempty"`
-	ReconcileRatio      float64      `json:"reconcile_ratio,omitempty"`
-	HeaderSHA256        string       `json:"header_sha256,omitempty"`
-	TurnActive          bool         `json:"turn_active"`
-	ParentSessionID     string       `json:"parent_session_id,omitempty"`
+	SessionID         string       `json:"session_id"`
+	RepoPath          string       `json:"repo_path,omitempty"`
+	Mode              session.Mode `json:"mode"`
+	Provider          string       `json:"provider"`
+	Model             string       `json:"model"`
+	Effort            string       `json:"effort"`
+	Turns             int          `json:"turns"`
+	EventCount        int          `json:"event_count"`
+	CacheState        string       `json:"cache_state"`
+	CacheTTLRemainSec int          `json:"cache_ttl_remain_sec,omitempty"`
+	LastPromptTokens  int          `json:"last_prompt_tokens,omitempty"`
+	ContextWindow     int          `json:"context_window,omitempty"`
+	CostUSD           float64      `json:"cost_usd,omitempty"`
+	CacheHitRatio     float64      `json:"cache_hit_ratio,omitempty"`
+	ReconcileRatio    float64      `json:"reconcile_ratio,omitempty"`
+	HeaderSHA256      string       `json:"header_sha256,omitempty"`
+	TurnActive        bool         `json:"turn_active"`
+	ParentSessionID   string       `json:"parent_session_id,omitempty"`
 }
 
 // TurnSubmitParams submits one user message to start a turn.
@@ -322,6 +322,7 @@ type ModelInfo struct {
 	Efforts       []EffortLevel `json:"efforts,omitempty"`
 	Recommended   bool          `json:"recommended,omitempty"`
 	Available     bool          `json:"available"`
+	Older         bool          `json:"older,omitempty"`
 	QuotaFraction float64       `json:"quota_fraction"` // -1 = unknown
 	QuotaReset    string        `json:"quota_reset,omitempty"`
 	LockedNote    string        `json:"locked_note,omitempty"`
@@ -345,13 +346,13 @@ type EffortsListResult struct {
 
 // ProviderEntry describes one selectable provider and its readiness.
 type ProviderEntry struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Tag     string `json:"tag,omitempty"`
-	Detail  string `json:"detail,omitempty"`
-	Active  bool   `json:"active,omitempty"`
-	Ready   bool   `json:"ready"`
-	Note    string `json:"note,omitempty"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Tag    string `json:"tag,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	Active bool   `json:"active,omitempty"`
+	Ready  bool   `json:"ready"`
+	Note   string `json:"note,omitempty"`
 }
 
 // ProvidersListResult lists configured/available providers for the picker.

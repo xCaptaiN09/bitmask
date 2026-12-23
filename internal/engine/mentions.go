@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"archive/zip"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +17,7 @@ import (
 const (
 	maxMentionFileBytes  = 48 * 1024
 	maxMentionImageBytes = 4 * 1024 * 1024
+	maxMentionDocBytes   = 20 * 1024 * 1024
 	maxMentionDirEntries = 200
 )
 
@@ -99,6 +102,26 @@ func mentionBlocks(raw, workDir string) []session.ContentBlock {
 		return []session.ContentBlock{{Type: session.BlockImage, MediaType: mt, ImageData: base64.StdEncoding.EncodeToString(data)}}
 	}
 
+	switch strings.ToLower(filepath.Ext(target)) {
+	case ".pdf":
+		if info.Size() > maxMentionDocBytes {
+			return []session.ContentBlock{{Type: session.BlockText, Text: fmt.Sprintf("[mention %s: pdf exceeds 20MB limit]", raw)}}
+		}
+		data, err := os.ReadFile(target)
+		if err != nil {
+			return []session.ContentBlock{{Type: session.BlockText, Text: fmt.Sprintf("[mention %s: %v]", raw, err)}}
+		}
+		return []session.ContentBlock{{Type: session.BlockDocument, MediaType: "application/pdf", ImageData: base64.StdEncoding.EncodeToString(data), Name: filepath.Base(target)}}
+	case ".docx":
+		text, err := docxText(target)
+		if err != nil {
+			return []session.ContentBlock{{Type: session.BlockText, Text: fmt.Sprintf("[mention %s: %v]", raw, err)}}
+		}
+		return []session.ContentBlock{{Type: session.BlockText, Text: fmt.Sprintf("Contents of %s (docx):\n%s", raw, text)}}
+	case ".doc":
+		return []session.ContentBlock{{Type: session.BlockText, Text: fmt.Sprintf("[mention %s: legacy .doc not supported — export to .docx or .pdf]", raw)}}
+	}
+
 	if info.Size() > maxMentionFileBytes {
 		data, err := os.ReadFile(target)
 		if err != nil {
@@ -119,4 +142,57 @@ func mentionBlocks(raw, workDir string) []session.ContentBlock {
 		return []session.ContentBlock{{Type: session.BlockText, Text: fmt.Sprintf("[mention %s: %v]", raw, err)}}
 	}
 	return []session.ContentBlock{{Type: session.BlockText, Text: fmt.Sprintf("Contents of %s:\n%s", raw, string(data))}}
+}
+
+// docxText extracts paragraph text from a .docx (OOXML) container without
+// external dependencies: unzip word/document.xml, turn paragraph ends into
+// newlines, strip tags, unescape entities.
+func docxText(path string) (string, error) {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return "", err
+	}
+	defer zr.Close()
+	var doc *zip.File
+	for _, f := range zr.File {
+		if f.Name == "word/document.xml" {
+			doc = f
+			break
+		}
+	}
+	if doc == nil {
+		return "", fmt.Errorf("word/document.xml missing")
+	}
+	rc, err := doc.Open()
+	if err != nil {
+		return "", err
+	}
+	defer rc.Close()
+	raw, err := io.ReadAll(io.LimitReader(rc, 32<<20))
+	if err != nil {
+		return "", err
+	}
+	s := string(raw)
+	s = strings.ReplaceAll(s, "</w:p>", "\n")
+	s = strings.ReplaceAll(s, "<w:tab/>", "\t")
+	s = strings.ReplaceAll(s, "<w:br/>", "\n")
+	var b strings.Builder
+	inTag := false
+	for _, r := range s {
+		switch {
+		case r == '<':
+			inTag = true
+		case r == '>':
+			inTag = false
+		case !inTag:
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	out = strings.ReplaceAll(out, "&amp;", "&")
+	out = strings.ReplaceAll(out, "&lt;", "<")
+	out = strings.ReplaceAll(out, "&gt;", ">")
+	out = strings.ReplaceAll(out, "&quot;", "\"")
+	out = strings.ReplaceAll(out, "&apos;", "'")
+	return strings.TrimSpace(out), nil
 }

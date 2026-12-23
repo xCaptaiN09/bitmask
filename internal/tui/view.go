@@ -26,6 +26,13 @@ func (m Model) View() tea.View {
 	} else if pal := m.renderSlashPalette(); pal != "" {
 		parts = append(parts, pal)
 	}
+	if len(m.attachments) > 0 {
+		toks := make([]string, 0, len(m.attachments))
+		for _, a := range m.attachments {
+			toks = append(toks, a.token)
+		}
+		parts = append(parts, m.styles.hintBar.Width(m.width).MaxHeight(1).Render("staged "+strings.Join(toks, " ")+" · enter sends · /detach drops"))
+	}
 	parts = append(parts, rule, m.input.View())
 
 	v := tea.NewView(strings.Join(parts, "\n"))
@@ -171,8 +178,6 @@ func (m Model) renderSlashPalette() string {
 	return strings.Join(lines, "\n")
 }
 
-
-
 func (m Model) renderTranscript() string {
 	if len(m.entries) == 0 && m.streamBuf.Len() == 0 && m.thinkingChars == 0 {
 		return m.renderWelcome()
@@ -232,6 +237,7 @@ func (m Model) renderWelcome() string {
 		"",
 		m.styles.hintCmd.Width(wrapW).Render("/ commands · /model /effort pickers · @file attach · !shell run · /undo revert"),
 		m.styles.systemNote.Width(wrapW).Render("enter send · shift+enter newline · tab complete · ↑/↓ history · ctrl+c cancel/quit"),
+		m.styles.systemNote.Width(wrapW).Render("drag & drop files · ctrl+v clipboard image · ctrl+shift+v paste text · ctrl+shift+c copy reply"),
 	)
 	return strings.Join(lines, "\n")
 }

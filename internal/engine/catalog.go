@@ -182,6 +182,7 @@ func toProtocolModels(in []provider.ModelInfo) []protocol.ModelInfo {
 			Efforts:       efforts,
 			Recommended:   m.Recommended,
 			Available:     m.Available,
+			Older:         m.Older,
 			QuotaFraction: m.QuotaFraction,
 			QuotaReset:    m.QuotaReset,
 			LockedNote:    m.LockedNote,

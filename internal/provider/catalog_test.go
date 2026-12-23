@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestCodexListModelsFiltersHiddenAndSortsByPriority(t *testing.T) {
+func TestCodexListModelsLiveCatalogWithOlder(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/models" {
 			t.Errorf("unexpected path %s", r.URL.Path)
@@ -22,6 +22,8 @@ func TestCodexListModelsFiltersHiddenAndSortsByPriority(t *testing.T) {
 		_, _ = w.Write([]byte(`{"models":[
 			{"slug":"gpt-5.6-luna","display_name":"GPT-5.6-Luna","visibility":"list","priority":5,"context_window":272000,"default_reasoning_level":"medium"},
 			{"slug":"gpt-reserve","display_name":"GPT-Reserve","visibility":"hide","priority":1},
+			{"slug":"codex-auto-review","display_name":"Codex Auto Review","visibility":"hide","priority":6},
+			{"slug":"gpt-5.6-terra","display_name":"GPT-5.6-Terra","visibility":"hide","priority":4,"context_window":272000},
 			{"slug":"gpt-6-astra","display_name":"GPT-6-Astra","visibility":"list","priority":2,"context_window":272000,"default_reasoning_level":"low"}
 		]}`))
 	}))
@@ -32,11 +34,14 @@ func TestCodexListModelsFiltersHiddenAndSortsByPriority(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListModels: %v", err)
 	}
-	if len(models) != 2 || models[0].ID != "gpt-6-astra" || models[1].ID != "gpt-5.6-luna" {
-		t.Fatalf("expected visible models sorted by priority, got %+v", models)
+	if len(models) != 3 || models[0].ID != "gpt-6-astra" || models[1].ID != "gpt-5.6-luna" || models[2].ID != "gpt-5.6-terra" {
+		t.Fatalf("expected listed models by priority then older slugs, got %+v", models)
 	}
-	if models[0].ContextWindow != 272000 || models[0].DefaultEffort != "low" || !models[0].Available {
+	if models[0].ContextWindow != 272000 || models[0].DefaultEffort != "low" || !models[0].Available || !models[0].Recommended {
 		t.Fatalf("bad metadata: %+v", models[0])
+	}
+	if !models[2].Older || !models[2].Available {
+		t.Fatalf("hidden legacy slug must stay usable and marked older: %+v", models[2])
 	}
 }
 

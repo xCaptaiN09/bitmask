@@ -143,12 +143,12 @@ type geminiInnerRequest struct {
 }
 
 type geminiEnvelope struct {
-	Project   string             `json:"project"`
-	Model     string             `json:"model"`
-	Request   geminiInnerRequest `json:"request"`
-	UserAgent string             `json:"userAgent"`
-	RequestType string           `json:"requestType"`
-	RequestID string             `json:"requestId"`
+	Project     string             `json:"project"`
+	Model       string             `json:"model"`
+	Request     geminiInnerRequest `json:"request"`
+	UserAgent   string             `json:"userAgent"`
+	RequestType string             `json:"requestType"`
+	RequestID   string             `json:"requestId"`
 }
 
 func geminiThinkingBudget(effort string) int {
@@ -212,6 +212,10 @@ func buildGeminiInner(req StreamRequest, caps ModelCaps) (geminiInnerRequest, er
 			case session.BlockText:
 				content.Parts = append(content.Parts, geminiPart{Text: b.Text})
 			case session.BlockImage:
+				if m.Role == session.RoleUser {
+					content.Parts = append(content.Parts, geminiPart{InlineData: &geminiInlineData{MimeType: b.MediaType, Data: b.ImageData}})
+				}
+			case session.BlockDocument:
 				if m.Role == session.RoleUser {
 					content.Parts = append(content.Parts, geminiPart{InlineData: &geminiInlineData{MimeType: b.MediaType, Data: b.ImageData}})
 				}

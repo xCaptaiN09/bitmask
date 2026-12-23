@@ -20,6 +20,7 @@ type ModelInfo struct {
 	Efforts       []EffortLevel // live per-model reasoning levels, nil when unknown
 	Recommended   bool
 	Available     bool
+	Older         bool    // hidden/legacy slug still usable on the plan
 	QuotaFraction float64 // -1 when unknown
 	QuotaReset    string
 	LockedNote    string
@@ -77,13 +78,13 @@ func truncateBody(s string) string {
 // --- Codex subscription catalog ---
 
 type codexCatalogModel struct {
-	Slug          string `json:"slug"`
-	DisplayName   string `json:"display_name"`
-	Description   string `json:"description"`
-	Visibility    string `json:"visibility"`
-	Priority      int    `json:"priority"`
-	ContextWindow int    `json:"context_window"`
-	DefaultEffort string `json:"default_reasoning_level"`
+	Slug                     string `json:"slug"`
+	DisplayName              string `json:"display_name"`
+	Description              string `json:"description"`
+	Visibility               string `json:"visibility"`
+	Priority                 int    `json:"priority"`
+	ContextWindow            int    `json:"context_window"`
+	DefaultEffort            string `json:"default_reasoning_level"`
 	SupportedReasoningLevels []struct {
 		Effort      string `json:"effort"`
 		Description string `json:"description"`
@@ -108,7 +109,7 @@ func (c *CodexClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	sort.Slice(cat.Models, func(i, j int) bool { return cat.Models[i].Priority < cat.Models[j].Priority })
 	out := make([]ModelInfo, 0, len(cat.Models))
 	for _, m := range cat.Models {
-		if m.Visibility == "hide" || m.Slug == "" {
+		if m.Slug == "" || m.Slug == "gpt-reserve" || m.Slug == "codex-auto-review" {
 			continue
 		}
 		var efforts []EffortLevel
@@ -125,11 +126,20 @@ func (c *CodexClient) ListModels(ctx context.Context) ([]ModelInfo, error) {
 			DefaultEffort: m.DefaultEffort,
 			Efforts:       efforts,
 			Available:     true,
+			Older:         m.Visibility == "hide",
 			QuotaFraction: -1,
 		})
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("codex model catalog empty")
+	}
+	// Listed models first (plan priority), then legacy/hidden slugs.
+	sort.SliceStable(out, func(i, j int) bool { return !out[i].Older && out[j].Older })
+	for i := range out {
+		if !out[i].Older {
+			out[i].Recommended = true
+			break
+		}
 	}
 	return out, nil
 }

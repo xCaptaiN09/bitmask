@@ -58,8 +58,9 @@ Inside the TUI — everything is arrow-key driven. Type `/` for the command
 palette, or run a command bare to open its picker: ↑/↓ move, ←/→ page,
 enter selects, esc backs out. No typing required for options.
 
-- `/model` — live model list from your actual plan (Codex catalog, Antigravity
-  quota catalog, Gemini/OpenAI/Anthropic `/models`); locked models shown, not hidden
+- `/model` — live model list from your actual plan (Codex catalog incl. legacy
+  slugs, Antigravity quota catalog, Gemini/OpenAI/Anthropic `/models`); locked
+  models shown, not hidden; new plan models appear without a bitmask update
 - `/effort` — live reasoning levels for the active model (catalog `supported_reasoning_levels`)
 - `/provider` — switch between configured API keys and subscription logins
 - `/login` — sign in to ChatGPT/Codex or Antigravity without leaving the TUI
@@ -71,8 +72,19 @@ enter selects, esc backs out. No typing required for options.
 - `/undo` — revert the last turn's file changes (git shadow checkpoints, your branches untouched)
 - `/sandbox` — `off` · `workspace-write` · `read-only` (Linux Landlock)
 - `/cost` — spend, cache-hit ratio, break-even ledger · `/approvals` — cached bash approvals
-- `/attach <path>` — stage a file/image for the next prompt · `@path` inline · `!command` direct shell
+- `/attach <path>` — stage a file/image/pdf for the next prompt · `@path` inline · `!command` direct shell
+- `/detach` — drop staged attachments · `/copy` — copy last reply to clipboard
 - `/init`, `/export`, `/mcp`, `/setup`, `/clear`, `/help`, `/exit` (prints resume id)
+
+Input superpowers:
+
+- Drag & drop files into the terminal (or paste their paths) → staged as
+  `[image1]`, `[pdf1]`, `[file1]` tokens; images, PDFs and `.docx` attach natively
+  (PDFs go to the model as documents, `.docx` is extracted to text)
+- Large pastes collapse to `[pasted N lines]` — the full text travels with the
+  prompt on submit, the input stays readable
+- `ctrl+v` pastes a clipboard image (Wayland `wl-paste`, X11 `xclip` fallback)
+- `ctrl+shift+v` pastes text · `ctrl+shift+c` copies the last reply (OSC52)
 
 The model can delegate via `invoke`: **scout** (read-only exploration on a cheap model) and **task** (autonomous subtask with its own session and rolled-up cost).
 

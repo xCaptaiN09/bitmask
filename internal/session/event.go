@@ -48,22 +48,23 @@ const (
 	BlockToolUse          BlockType = "tool_use"
 	BlockToolResult       BlockType = "tool_result"
 	BlockImage            BlockType = "image"
+	BlockDocument         BlockType = "document"
 )
 
 // Event is one immutable, hash-chained record in the NDJSON session log.
 // Exactly the payload pointer matching Type must be non-nil.
 type Event struct {
-	Seq              int64                    `json:"seq"`
-	PrevHash         string                   `json:"prev_hash"`
-	Hash             string                   `json:"hash"`
-	TS               string                   `json:"ts"`
-	Type             EventType                `json:"type"`
-	SessionStart     *SessionStartPayload     `json:"session_start,omitempty"`
-	UserMessage      *MessagePayload          `json:"user_message,omitempty"`
-	AssistantMessage *MessagePayload          `json:"assistant_message,omitempty"`
-	ToolResult       *ToolResultPayload       `json:"tool_result,omitempty"`
-	Usage            *UsagePayload            `json:"usage,omitempty"`
-	Handoff          *HandoffPayload          `json:"handoff,omitempty"`
+	Seq              int64                `json:"seq"`
+	PrevHash         string               `json:"prev_hash"`
+	Hash             string               `json:"hash"`
+	TS               string               `json:"ts"`
+	Type             EventType            `json:"type"`
+	SessionStart     *SessionStartPayload `json:"session_start,omitempty"`
+	UserMessage      *MessagePayload      `json:"user_message,omitempty"`
+	AssistantMessage *MessagePayload      `json:"assistant_message,omitempty"`
+	ToolResult       *ToolResultPayload   `json:"tool_result,omitempty"`
+	Usage            *UsagePayload        `json:"usage,omitempty"`
+	Handoff          *HandoffPayload      `json:"handoff,omitempty"`
 }
 
 // SessionStartPayload stores the immutable configuration of a thread.
@@ -157,6 +158,13 @@ type imageBlockWire struct {
 	Data      string    `json:"data"`
 }
 
+type documentBlockWire struct {
+	Type      BlockType `json:"type"`
+	MediaType string    `json:"media_type"`
+	Data      string    `json:"data"`
+	Name      string    `json:"name,omitempty"`
+}
+
 // MarshalJSON serializes each content block with an explicit wire struct.
 func (b ContentBlock) MarshalJSON() ([]byte, error) {
 	switch b.Type {
@@ -184,9 +192,69 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 		})
 	case BlockImage:
 		return marshalCanonicalJSON(imageBlockWire{Type: b.Type, MediaType: b.MediaType, Data: b.ImageData})
+	case BlockDocument:
+		return marshalCanonicalJSON(documentBlockWire{Type: b.Type, MediaType: b.MediaType, Data: b.ImageData, Name: b.Name})
 	default:
 		return nil, fmt.Errorf("unknown content block type %q", b.Type)
 	}
+}
+
+// UnmarshalJSON decodes the explicit per-type wire structs back into a
+// ContentBlock so image/document base64 payloads survive log reads.
+func (b *ContentBlock) UnmarshalJSON(raw []byte) error {
+	var probe struct {
+		Type BlockType `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &probe); err != nil {
+		return err
+	}
+	switch probe.Type {
+	case BlockText:
+		var w textBlockWire
+		if err := json.Unmarshal(raw, &w); err != nil {
+			return err
+		}
+		*b = ContentBlock{Type: w.Type, Text: w.Text}
+	case BlockThinking:
+		var w thinkingBlockWire
+		if err := json.Unmarshal(raw, &w); err != nil {
+			return err
+		}
+		*b = ContentBlock{Type: w.Type, Thinking: w.Thinking, Signature: w.Signature}
+	case BlockRedactedThinking:
+		var w redactedThinkingBlockWire
+		if err := json.Unmarshal(raw, &w); err != nil {
+			return err
+		}
+		*b = ContentBlock{Type: w.Type, Data: w.Data}
+	case BlockToolUse:
+		var w toolUseBlockWire
+		if err := json.Unmarshal(raw, &w); err != nil {
+			return err
+		}
+		*b = ContentBlock{Type: w.Type, ID: w.ID, Name: w.Name, Input: w.Input, Signature: w.Signature}
+	case BlockToolResult:
+		var w toolResultBlockWire
+		if err := json.Unmarshal(raw, &w); err != nil {
+			return err
+		}
+		*b = ContentBlock{Type: w.Type, ToolUseID: w.ToolUseID, Content: w.Content, IsError: w.IsError}
+	case BlockImage:
+		var w imageBlockWire
+		if err := json.Unmarshal(raw, &w); err != nil {
+			return err
+		}
+		*b = ContentBlock{Type: w.Type, MediaType: w.MediaType, ImageData: w.Data}
+	case BlockDocument:
+		var w documentBlockWire
+		if err := json.Unmarshal(raw, &w); err != nil {
+			return err
+		}
+		*b = ContentBlock{Type: w.Type, MediaType: w.MediaType, ImageData: w.Data, Name: w.Name}
+	default:
+		return fmt.Errorf("unknown content block type %q", probe.Type)
+	}
+	return nil
 }
 
 // ToolResultPayload stores a single tool execution result.
@@ -402,6 +470,16 @@ func validateMessageBlocks(role Role, blocks []ContentBlock) error {
 			}
 			if strings.TrimSpace(b.ImageData) == "" {
 				return fmt.Errorf("%s message block[%d]: image missing data", role, i)
+			}
+		case BlockDocument:
+			if role != RoleUser {
+				return fmt.Errorf("%s message block[%d]: document only allowed for user", role, i)
+			}
+			if b.MediaType != "application/pdf" {
+				return fmt.Errorf("%s message block[%d]: unsupported document media_type %q", role, i, b.MediaType)
+			}
+			if strings.TrimSpace(b.ImageData) == "" {
+				return fmt.Errorf("%s message block[%d]: document missing data", role, i)
 			}
 		default:
 			return fmt.Errorf("%s message block[%d]: unknown type %q", role, i, b.Type)

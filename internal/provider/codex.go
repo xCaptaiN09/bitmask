@@ -16,8 +16,10 @@ import (
 const defaultCodexBaseURL = "https://chatgpt.com/backend-api/codex"
 
 // codexClientVersion is the client version advertised to the subscription
-// backend; the model catalog gates some slugs on minimal_client_version.
-const codexClientVersion = "0.153.0"
+// backend. The catalog and responses endpoint gate slugs on
+// minimal_client_version, so a forward-compatible version exposes every model
+// the account is entitled to — new plan models appear live, no release needed.
+const codexClientVersion = "99.99.99"
 
 // CodexConfig configures the ChatGPT subscription Responses API client.
 type CodexConfig struct {
@@ -96,21 +98,23 @@ type codexRequest struct {
 
 // codexItem is one Responses input item. Exactly the fields for its Type are set.
 type codexItem struct {
-	Type            string           `json:"type,omitempty"`
-	Role            string           `json:"role,omitempty"`
-	Content         []codexContent   `json:"content,omitempty"`
-	CallID          string           `json:"call_id,omitempty"`
-	Name            string           `json:"name,omitempty"`
-	Arguments       string           `json:"arguments,omitempty"`
-	Output          string           `json:"output,omitempty"`
-	EncryptedContent string          `json:"encrypted_content,omitempty"`
-	Summary         []codexSummary   `json:"summary,omitempty"`
+	Type             string         `json:"type,omitempty"`
+	Role             string         `json:"role,omitempty"`
+	Content          []codexContent `json:"content,omitempty"`
+	CallID           string         `json:"call_id,omitempty"`
+	Name             string         `json:"name,omitempty"`
+	Arguments        string         `json:"arguments,omitempty"`
+	Output           string         `json:"output,omitempty"`
+	EncryptedContent string         `json:"encrypted_content,omitempty"`
+	Summary          []codexSummary `json:"summary,omitempty"`
 }
 
 type codexContent struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
 	ImageURL string `json:"image_url,omitempty"`
+	Filename string `json:"filename,omitempty"`
+	FileData string `json:"file_data,omitempty"`
 }
 
 type codexSummary struct {
@@ -153,6 +157,8 @@ func BuildCodexBody(req StreamRequest, caps ModelCaps) ([]byte, error) {
 					parts = append(parts, codexContent{Type: "input_text", Text: b.Text})
 				case session.BlockImage:
 					parts = append(parts, codexContent{Type: "input_image", ImageURL: "data:" + b.MediaType + ";base64," + b.ImageData})
+				case session.BlockDocument:
+					parts = append(parts, codexContent{Type: "input_file", Filename: b.Name, FileData: "data:" + b.MediaType + ";base64," + b.ImageData})
 				case session.BlockToolResult:
 					input = append(input, codexItem{Type: "function_call_output", CallID: b.ToolUseID, Output: b.Content})
 				}

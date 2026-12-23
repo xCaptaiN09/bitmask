@@ -12,29 +12,29 @@ import (
 )
 
 type fakeClient struct {
-	submitted     []string
-	cancelled     int
-	shutdown      int
-	approvalReqID string
-	approvalOK    bool
-	approvalCache bool
-	effortSet     string
-	effortConfirm bool
-	modelSet      string
-	modelConfirm  bool
-	handoffModel  string
-	resumedID     string
-	clearedAppr   int
-	sessions      []session.SessionMeta
-	shellCmds     []string
-	exportPath    string
-	undoCalls     int
-	sandboxMode   string
+	submitted        []string
+	cancelled        int
+	shutdown         int
+	approvalReqID    string
+	approvalOK       bool
+	approvalCache    bool
+	effortSet        string
+	effortConfirm    bool
+	modelSet         string
+	modelConfirm     bool
+	handoffModel     string
+	resumedID        string
+	clearedAppr      int
+	sessions         []session.SessionMeta
+	shellCmds        []string
+	exportPath       string
+	undoCalls        int
+	sandboxMode      string
 	switchedProvider string
-	permsSet      string
-	psID          string
-	diffID        string
-	loginProvider string
+	permsSet         string
+	psID             string
+	diffID           string
+	loginProvider    string
 }
 
 func (f *fakeClient) StartSession(context.Context, protocol.SessionStartParams) (protocol.SessionSnapshot, error) {
@@ -511,7 +511,7 @@ func TestSetupWizardGeminiPresetAndLogo(t *testing.T) {
 			ID: "gemini", Name: "Gemini", Tag: "FREE TIER",
 			Description: "Google AI Studio", Provider: "openai",
 			BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
-			EnvVar: "GEMINI_API_KEY", Models: []string{"gemini-2.5-flash", "gemini-2.5-pro"},
+			EnvVar:  "GEMINI_API_KEY", Models: []string{"gemini-2.5-flash", "gemini-2.5-pro"},
 			DefaultModel: "gemini-2.5-flash",
 		},
 	}
@@ -557,12 +557,12 @@ func TestSetupWizardGeminiPresetAndLogo(t *testing.T) {
 		t.Fatalf("unexpected saved setup result: done=%v saved=%+v", m.done, saved)
 	}
 
-	// Wordmark stays clean and compact (no ASCII art).
+	// Banner is the three-line block wordmark; status bar stays compact text.
 	full, mini := buildLogo(true, "")
-	if !strings.Contains(full, "bitmask") || strings.Contains(full, "█") {
-		t.Fatalf("logo must be a clean wordmark: %q", full)
+	if strings.Count(full, "\n") != 2 || !strings.Contains(full, wordmarkRows[0]) || !strings.Contains(full, markRows[1]) {
+		t.Fatalf("logo must be the three-line block wordmark: %q", full)
 	}
-	if !strings.Contains(mini, "bitmask") {
+	if !strings.Contains(mini, "bitmask") || strings.Contains(mini, "\n") {
 		t.Fatalf("mini brand missing wordmark: %q", mini)
 	}
 }

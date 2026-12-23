@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -134,7 +136,9 @@ var slashCommands = []slashSpec{
 	{name: "/mcp", hint: "list MCP server tools"},
 	{name: "/init", hint: "create AGENTS.md"},
 	{name: "/export", hint: "[path] markdown transcript"},
-	{name: "/attach", hint: "<path> stage a file/image for next prompt", arg: true},
+	{name: "/attach", hint: "<path> stage a file/image/pdf for next prompt", arg: true},
+	{name: "/detach", hint: "drop staged attachments"},
+	{name: "/copy", hint: "copy last reply to clipboard (ctrl+shift+c)"},
 	{name: "/setup", hint: "provider & key wizard"},
 	{name: "/clear", hint: "clear viewport only"},
 	{name: "/help", hint: "list commands"},
@@ -211,6 +215,7 @@ type Model struct {
 	pendingApproval *protocol.ApprovalRequestNotification
 	pendingConfirm  *pendingConfirm
 	picker          *pickerState
+	attachments     []stagedAttachment
 	slashIdx        int
 	slashTop        int
 	slashDismissed  bool
@@ -396,6 +401,31 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handlePickerKey(msg)
 		}
 		return m.handleInputKey(msg)
+
+	case tea.PasteMsg:
+		m.handlePaste(msg.Content)
+		m.resizeLayout()
+		return m, nil
+
+	case clipboardImageMsg:
+		if msg.err != nil {
+			m.statusNote = msg.err.Error()
+			return m, nil
+		}
+		tok := m.stageFile(msg.path)
+		m.input.InsertString(tok + " ")
+		m.statusNote = "staged " + tok + " from clipboard"
+		m.resizeLayout()
+		return m, nil
+
+	case clipboardTextMsg:
+		if msg.err != nil {
+			m.statusNote = msg.err.Error()
+			return m, nil
+		}
+		m.handlePaste(msg.text)
+		m.resizeLayout()
+		return m, nil
 	}
 
 	var cmd tea.Cmd
@@ -502,6 +532,12 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "shift+enter", "alt+enter":
 		m.input.InsertRune('\n')
 		return m, nil
+	case "ctrl+v":
+		return m, clipboardImageCmd(m.snap.SessionID)
+	case "ctrl+shift+v":
+		return m, clipboardTextCmd()
+	case "ctrl+shift+c":
+		return m.copyLastReply()
 	case "esc":
 		if len(palette) > 0 {
 			m.slashDismissed = true
@@ -610,6 +646,12 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.shellCmd(cmd)
 		}
 		m.entries = append(m.entries, transcriptEntry{kind: entryUser, text: raw})
+		sendText := raw
+		if len(m.attachments) > 0 {
+			sendText = m.expandAttachments(raw)
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: m.attachmentNote()})
+			m.attachments = nil
+		}
 		m.streamBuf.Reset()
 		m.thinkingChars = 0
 		m.activeTool = ""
@@ -617,9 +659,9 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.refreshViewport(true)
 		if !m.spinning {
 			m.spinning = true
-			return m, tea.Batch(m.submitTurnCmd(raw), spinTickCmd())
+			return m, tea.Batch(m.submitTurnCmd(sendText), spinTickCmd())
 		}
-		return m, m.submitTurnCmd(raw)
+		return m, m.submitTurnCmd(sendText)
 	}
 
 	prevVal := m.input.Value()
@@ -743,6 +785,7 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 			fmt.Fprintf(&b, "\n  %-14s %s", sc.name, sc.hint)
 		}
 		b.WriteString("\n! <command> runs a shell command directly · @path attaches a file or image · / opens the palette")
+		b.WriteString("\ndrag & drop files → [image1]/[pdf1] tokens · large paste → [pasted N lines] · ctrl+v clipboard image · ctrl+shift+v text · ctrl+shift+c copy reply")
 		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: b.String()})
 		m.refreshViewport(true)
 		return m, nil
@@ -854,15 +897,40 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m, m.diffCmd(id)
 	case "/attach":
 		if len(args) != 1 {
-			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /attach <path> — stages @path for your next prompt"})
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /attach <path> — stages a file for your next prompt"})
 			m.refreshViewport(true)
 			return m, nil
 		}
-		m.input.SetValue("@" + args[0] + " ")
+		path := args[0]
+		if strings.HasPrefix(path, "~/") {
+			if home, err := os.UserHomeDir(); err == nil {
+				path = filepath.Join(home, path[2:])
+			}
+		}
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			m.entries = append(m.entries, transcriptEntry{kind: entryToolError, text: "attach: not a file: " + args[0]})
+			m.refreshViewport(true)
+			return m, nil
+		}
+		tok := m.stageFile(path)
+		m.input.InsertString(tok + " ")
 		m.input.CursorEnd()
-		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "staged @" + args[0] + " — type your prompt and send"})
+		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "staged " + tok + " " + filepath.Base(path) + " — type your prompt and send"})
+		m.resizeLayout()
 		m.refreshViewport(true)
 		return m, nil
+	case "/detach":
+		if len(m.attachments) == 0 {
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "no staged attachments"})
+		} else {
+			m.attachments = nil
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "dropped staged attachments"})
+		}
+		m.resizeLayout()
+		m.refreshViewport(true)
+		return m, nil
+	case "/copy":
+		return m.copyLastReply()
 	case "/sandbox":
 		if len(args) != 1 {
 			return m.openPicker(pickerSandbox)
@@ -1026,8 +1094,12 @@ func (m *Model) resizeLayout() {
 		}
 		promptRows = max(promptRows, rows)
 	}
-	// header (2) + rule (1) + promptBar/picker (0|n) + rule (1) + textarea (3)
-	vpHeight := m.height - 7 - promptRows
+	// header (2) + rule (1) + promptBar/picker (0|n) + attach hint (0|1) + rule (1) + textarea (3)
+	attachRows := 0
+	if len(m.attachments) > 0 {
+		attachRows = 1
+	}
+	vpHeight := m.height - 7 - promptRows - attachRows
 	if vpHeight < 3 {
 		vpHeight = 3
 	}
@@ -1205,7 +1277,7 @@ func (m Model) listSessionsCmd() tea.Cmd {
 		for i, item := range list {
 			title := item.Title
 			if title == "" {
-				title = "(empty)"
+				title = "untitled"
 			}
 			rows = append(rows, pickerRow{
 				value:  item.SessionID,
@@ -1457,6 +1529,9 @@ func (m Model) listModelsCmd() tea.Cmd {
 				}
 			case mi.QuotaFraction >= 0:
 				detail += fmt.Sprintf(" · quota %.0f%%", mi.QuotaFraction*100)
+			}
+			if mi.Older {
+				detail += " · older"
 			}
 			tag := ""
 			if mi.ID == m.snap.Model {
