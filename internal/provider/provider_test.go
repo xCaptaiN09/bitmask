@@ -407,3 +407,27 @@ func TestModelCapsAndEnvAuth(t *testing.T) {
 		t.Fatalf("unexpected auth header: %q", req.Header.Get("Authorization"))
 	}
 }
+
+func TestOpenAICompatGeminiBaseURL(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	events := loadPrefixFixture(t)
+	req, _ := session.Render(events[:2])
+	client := provider.NewOpenAIChatClient(provider.OpenAIConfig{
+		BaseURL: srv.URL + "/v1beta/openai/",
+		Auth:    provider.NewBearerAPIKeyAuth("gemini-test"),
+	})
+	if _, err := client.Stream(context.Background(), provider.StreamRequest{Rendered: req, Model: "gemini-2.5-flash"}, nil); err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	if gotPath != "/v1beta/openai/chat/completions" {
+		t.Fatalf("got path %q, want /v1beta/openai/chat/completions", gotPath)
+	}
+}

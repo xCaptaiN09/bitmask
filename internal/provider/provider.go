@@ -144,7 +144,7 @@ func compactJSONObject(raw json.RawMessage) (json.RawMessage, error) {
 func endpointURL(base, versionedPath string) string {
 	b := strings.TrimRight(strings.TrimSpace(base), "/")
 	p := "/" + strings.TrimLeft(versionedPath, "/")
-	if strings.HasSuffix(b, "/v1") && strings.HasPrefix(p, "/v1/") {
+	if strings.HasPrefix(p, "/v1/") && (strings.HasSuffix(b, "/v1") || strings.HasSuffix(b, "/v1beta/openai") || strings.HasSuffix(b, "/openai") || strings.HasSuffix(b, "/openapi")) {
 		return b + strings.TrimPrefix(p, "/v1")
 	}
 	return b + p
