@@ -1,0 +1,225 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/xCaptaiN09/bitmask/internal/session"
+)
+
+const (
+	// DefaultBashTimeout is used when timeout_sec is omitted or <= 0.
+	DefaultBashTimeout = 120 * time.Second
+	// MaxBashTimeout caps model-requested timeouts.
+	MaxBashTimeout = 1800 * time.Second
+)
+
+// Approver gates bash command execution.
+type Approver interface {
+	Approve(ctx context.Context, command string) (bool, error)
+}
+
+// AutoApprover approves every command without prompting (for headless/eval runs).
+type AutoApprover struct{}
+
+// Approve always returns true.
+func (AutoApprover) Approve(context.Context, string) (bool, error) {
+	return true, nil
+}
+
+// DenyApprover fails closed when no approver is configured.
+type DenyApprover struct{}
+
+// Approve always returns false.
+func (DenyApprover) Approve(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+// CachedApproval records one approved command line hash for inspection/reset.
+type CachedApproval struct {
+	Hash    string
+	Command string
+}
+
+// CachedApprover caches positive approvals keyed by SHA-256 of the command line.
+type CachedApprover struct {
+	mu       sync.Mutex
+	prompt   func(ctx context.Context, command, cmdHash string) (bool, error)
+	approved map[string]string
+}
+
+// NewCachedApprover wraps a prompt callback with command-hash caching.
+func NewCachedApprover(prompt func(ctx context.Context, command, cmdHash string) (bool, error)) *CachedApprover {
+	return &CachedApprover{
+		prompt:   prompt,
+		approved: make(map[string]string),
+	}
+}
+
+// CommandHash returns the lowercase hex SHA-256 digest of command.
+func CommandHash(command string) string {
+	return sha256Hex([]byte(command))
+}
+
+// Approve returns true immediately if the command hash is cached; otherwise it
+// calls the prompt function and caches positive approvals only.
+func (c *CachedApprover) Approve(ctx context.Context, command string) (bool, error) {
+	hash := CommandHash(command)
+
+	c.mu.Lock()
+	if _, ok := c.approved[hash]; ok {
+		c.mu.Unlock()
+		return true, nil
+	}
+	prompt := c.prompt
+	c.mu.Unlock()
+
+	if prompt == nil {
+		return false, nil
+	}
+	ok, err := prompt(ctx, command, hash)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		c.mu.Lock()
+		c.approved[hash] = command
+		c.mu.Unlock()
+	}
+	return ok, nil
+}
+
+// List returns cached approvals sorted by hash.
+func (c *CachedApprover) List() []CachedApproval {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	out := make([]CachedApproval, 0, len(c.approved))
+	for h, cmd := range c.approved {
+		out = append(out, CachedApproval{Hash: h, Command: cmd})
+	}
+	slices.SortFunc(out, func(a, b CachedApproval) int {
+		return strings.Compare(a.Hash, b.Hash)
+	})
+	return out
+}
+
+// Clear removes all cached command approvals.
+func (c *CachedApprover) Clear() {
+	c.mu.Lock()
+	clear(c.approved)
+	c.mu.Unlock()
+}
+
+type bashArgs struct {
+	Command    string `json:"command"`
+	TimeoutSec int    `json:"timeout_sec"`
+}
+
+func (r *Registry) execBash(ctx context.Context, req CallRequest) CallResult {
+	var args bashArgs
+	if err := json.Unmarshal(defaultObject(req.Input), &args); err != nil {
+		return errResult(fmt.Sprintf("invalid bash args: %v", err), "")
+	}
+	if strings.TrimSpace(args.Command) == "" {
+		return errResult("bash requires non-empty command", "")
+	}
+
+	ok, err := r.approver.Approve(ctx, args.Command)
+	if err != nil {
+		return errResult(fmt.Sprintf("command approval error: %v", err), "")
+	}
+	if !ok {
+		return errResult("command denied by confirmation gate", "")
+	}
+
+	timeout := r.bashDefault
+	if args.TimeoutSec > 0 {
+		timeout = time.Duration(args.TimeoutSec) * time.Second
+		if timeout > r.bashMax {
+			timeout = r.bashMax
+		}
+	}
+
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, "sh", "-c", args.Command)
+	cmd.Dir = r.workDir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return err
+	}
+	cmd.WaitDelay = 2 * time.Second
+
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+
+	runErr := cmd.Run()
+	output := buf.String()
+
+	meta := &session.ToolResultMeta{}
+	isError := false
+	switch {
+	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+		isError = true
+		if output != "" && !strings.HasSuffix(output, "\n") {
+			output += "\n"
+		}
+		output += fmt.Sprintf("[timed out after %s]", timeout)
+	case errors.Is(runCtx.Err(), context.Canceled):
+		isError = true
+		if output != "" && !strings.HasSuffix(output, "\n") {
+			output += "\n"
+		}
+		output += "[cancelled]"
+	case runErr != nil:
+		isError = true
+		var exitErr *exec.ExitError
+		if errors.As(runErr, &exitErr) {
+			code := exitErr.ExitCode()
+			meta.ExitCode = &code
+			if output != "" && !strings.HasSuffix(output, "\n") {
+				output += "\n"
+			}
+			output += fmt.Sprintf("[exit %d]", code)
+		} else {
+			if output != "" && !strings.HasSuffix(output, "\n") {
+				output += "\n"
+			}
+			output += fmt.Sprintf("[exec error: %v]", runErr)
+		}
+	default:
+		zero := 0
+		meta.ExitCode = &zero
+	}
+
+	content, spillPath, spillErr := r.spill.Apply("bash", req.ContextTokens, output)
+	if spillErr != nil {
+		return errResult(fmt.Sprintf("spill error: %v", spillErr), "")
+	}
+	meta.SpillPath = spillPath
+
+	return CallResult{
+		Content: content,
+		IsError: isError,
+		Meta:    meta,
+	}
+}

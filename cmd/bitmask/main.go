@@ -1,0 +1,335 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/xCaptaiN09/bitmask/internal/config"
+	"github.com/xCaptaiN09/bitmask/internal/engine"
+	"github.com/xCaptaiN09/bitmask/internal/protocol"
+	"github.com/xCaptaiN09/bitmask/internal/session"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintf(os.Stderr, "bitmask: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "serve":
+			return cmdServe(args[1:])
+		case "run":
+			return cmdRun(args[1:])
+		case "sessions":
+			return cmdSessions(args[1:])
+		}
+	}
+	return cmdDefault(args)
+}
+
+type commonFlags struct {
+	provider    string
+	baseURL     string
+	model       string
+	mode        string
+	effort      string
+	sessionsDir string
+	workDir     string
+	yes         bool
+	rolling     bool
+}
+
+func bindCommonFlags(fs *flag.FlagSet, base config.Config) *commonFlags {
+	cf := &commonFlags{
+		provider:    base.Provider,
+		baseURL:     base.BaseURL,
+		model:       base.Model,
+		mode:        string(base.Mode),
+		effort:      base.Effort,
+		sessionsDir: base.SessionsDir,
+		workDir:     base.WorkDir,
+		yes:         base.AutoApprove,
+		rolling:     base.UseRollingCacheControl,
+	}
+	fs.StringVar(&cf.provider, "provider", cf.provider, "provider (anthropic or openai)")
+	fs.StringVar(&cf.baseURL, "base-url", cf.baseURL, "provider API base URL override")
+	fs.StringVar(&cf.model, "model", cf.model, "model ID")
+	fs.StringVar(&cf.mode, "mode", cf.mode, "toolset mode (frontier or guided)")
+	fs.StringVar(&cf.effort, "effort", cf.effort, "reasoning effort (low, medium, high, max)")
+	fs.StringVar(&cf.sessionsDir, "sessions-dir", cf.sessionsDir, "session storage directory")
+	fs.StringVar(&cf.workDir, "workdir", cf.workDir, "workspace directory")
+	fs.BoolVar(&cf.yes, "yes", cf.yes, "auto-approve bash commands (headless/eval)")
+	fs.BoolVar(&cf.rolling, "rolling-cache", cf.rolling, "use rolling Anthropic cache_control fallback")
+	return cf
+}
+
+func (cf *commonFlags) toConfig(base config.Config) (config.Config, error) {
+	mode, err := config.ValidateMode(cf.mode)
+	if err != nil {
+		return config.Config{}, err
+	}
+	effort, err := config.ValidateEffort(cf.effort)
+	if err != nil {
+		return config.Config{}, err
+	}
+	base.Provider = strings.ToLower(strings.TrimSpace(cf.provider))
+	base.BaseURL = strings.TrimSpace(cf.baseURL)
+	base.Model = strings.TrimSpace(cf.model)
+	base.Mode = mode
+	base.Effort = effort
+	base.SessionsDir = strings.TrimSpace(cf.sessionsDir)
+	base.WorkDir = strings.TrimSpace(cf.workDir)
+	base.AutoApprove = cf.yes
+	base.UseRollingCacheControl = cf.rolling
+	return base, nil
+}
+
+func cmdServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	cf := bindCommonFlags(fs, config.LoadFromEnv())
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := cf.toConfig(config.LoadFromEnv())
+	if err != nil {
+		return err
+	}
+	eng, err := engine.New(engine.Options{Config: cfg})
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return engine.NewServer(eng).Serve(ctx, os.Stdin, os.Stdout)
+}
+
+func cmdSessions(args []string) error {
+	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
+	base := config.LoadFromEnv()
+	sessionsDir := fs.String("sessions-dir", base.SessionsDir, "session storage directory")
+	workDir := fs.String("workdir", base.WorkDir, "repository path filter")
+	all := fs.Bool("all", false, "list sessions across all repositories")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	store := session.NewStore(*sessionsDir)
+	repoFilter := *workDir
+	if *all {
+		repoFilter = ""
+	}
+	list, err := store.List(repoFilter)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		fmt.Println("no saved sessions")
+		return nil
+	}
+
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "SESSION\tMODE\tMODEL\tTURNS\tCOST\tUPDATED\tTITLE")
+	for _, m := range list {
+		title := m.Title
+		if title == "" {
+			title = "(empty)"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t$%.4f\t%s\t%s\n",
+			m.SessionID, m.Mode, m.Model, m.Turns, m.CostUSD, m.UpdatedAt, title)
+	}
+	return tw.Flush()
+}
+
+func cmdRun(args []string) error {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	base := config.LoadFromEnv()
+	cf := bindCommonFlags(fs, base)
+	cont := fs.Bool("continue", false, "resume latest session in current repo")
+	resumeID := fs.String("resume", "", "resume session by ID")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	prompt := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	if prompt == "" {
+		return errors.New("usage: bitmask run [flags] <prompt>")
+	}
+	cfg, err := cf.toConfig(base)
+	if err != nil {
+		return err
+	}
+	return runHeadless(cfg, *cont, *resumeID, prompt)
+}
+
+func cmdDefault(args []string) error {
+	fs := flag.NewFlagSet("bitmask", flag.ContinueOnError)
+	base := config.LoadFromEnv()
+	cf := bindCommonFlags(fs, base)
+	cont := fs.Bool("continue", false, "resume latest session in current repo")
+	resumeID := fs.String("resume", "", "resume session by ID")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := cf.toConfig(base)
+	if err != nil {
+		return err
+	}
+	if prompt := strings.TrimSpace(strings.Join(fs.Args(), " ")); prompt != "" {
+		return runHeadless(cfg, *cont, *resumeID, prompt)
+	}
+
+	store := session.NewStore(cfg.SessionsDir)
+	if *cont {
+		meta, ok, err := store.LatestForRepo(cfg.WorkDir)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("no saved session found for %s", cfg.WorkDir)
+		}
+		*resumeID = meta.SessionID
+	}
+	if *resumeID != "" {
+		eng, err := engine.New(engine.Options{Config: cfg, Store: store})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = eng.Close() }()
+		snap, err := eng.ResumeSession(*resumeID)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("resumed %s (mode=%s model=%s effort=%s turns=%d cache=%s cost=$%.4f)\n",
+			snap.SessionID, snap.Mode, snap.Model, snap.Effort, snap.Turns, snap.CacheState, snap.CostUSD)
+		return nil
+	}
+
+	fmt.Println("bitmask: interactive TUI arrives in Milestone 5. Use `bitmask run`, `bitmask serve`, `bitmask sessions`, `--continue`, or `--resume <id>`.")
+	return nil
+}
+
+func runHeadless(cfg config.Config, cont bool, resumeID, prompt string) error {
+	store := session.NewStore(cfg.SessionsDir)
+	if cont && resumeID == "" {
+		meta, ok, err := store.LatestForRepo(cfg.WorkDir)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("no saved session found for %s", cfg.WorkDir)
+		}
+		resumeID = meta.SessionID
+	}
+
+	eng, err := engine.New(engine.Options{Config: cfg, Store: store})
+	if err != nil {
+		return err
+	}
+
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srvDone := make(chan error, 1)
+	go func() {
+		srvDone <- engine.NewServer(eng).Serve(ctx, c2sR, s2cW)
+		_ = s2cW.Close()
+	}()
+
+	turnDone := make(chan protocol.TurnDoneNotification, 1)
+	var client *engine.Client
+	client = engine.NewClient(s2cR, c2sW, func(msg protocol.Message) {
+		switch msg.Method {
+		case protocol.NotifyStream:
+			var sn protocol.StreamNotification
+			if json.Unmarshal(msg.Params, &sn) == nil && sn.Type == "text_delta" {
+				_, _ = os.Stdout.WriteString(sn.Text)
+			}
+		case protocol.NotifyApprovalRequest:
+			var ar protocol.ApprovalRequestNotification
+			if json.Unmarshal(msg.Params, &ar) == nil {
+				// Respond asynchronously so Client's readLoop never deadlocks waiting for the RPC reply.
+				go func(reqID string) {
+					_ = client.RespondApproval(ctx, reqID, false)
+				}(ar.RequestID)
+			}
+		case protocol.NotifyTurnDone:
+			var td protocol.TurnDoneNotification
+			if json.Unmarshal(msg.Params, &td) == nil {
+				select {
+				case turnDone <- td:
+				default:
+				}
+			}
+		}
+	})
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigCh)
+	var sigOnce sync.Once
+	go func() {
+		for range sigCh {
+			first := false
+			sigOnce.Do(func() { first = true })
+			if first {
+				_ = client.CancelTurn(context.Background())
+			} else {
+				cancel()
+				return
+			}
+		}
+	}()
+
+	var snap protocol.SessionSnapshot
+	if resumeID != "" {
+		snap, err = client.ResumeSession(ctx, resumeID)
+	} else {
+		snap, err = client.StartSession(ctx, protocol.SessionStartParams{
+			Mode:     cfg.Mode,
+			Model:    cfg.Model,
+			Effort:   cfg.Effort,
+			RepoPath: cfg.WorkDir,
+		})
+	}
+	if err != nil {
+		_ = c2sW.Close()
+		<-srvDone
+		return err
+	}
+
+	if _, err := client.SubmitTurn(ctx, prompt); err != nil {
+		_ = c2sW.Close()
+		<-srvDone
+		return err
+	}
+
+	td := <-turnDone
+	_ = client.Shutdown(context.Background())
+	_ = c2sW.Close()
+	<-srvDone
+
+	fmt.Println()
+	fmt.Fprintf(os.Stderr, "[session=%s mode=%s model=%s effort=%s cache=%s hit=%.0f%% ctx=%d/%d cost=$%.4f]\n",
+		snap.SessionID, snap.Mode, snap.Model, snap.Effort, td.Cost.CacheState, td.Cost.CacheHitRatio*100,
+		td.Cost.LastPromptTokens, td.Cost.ContextWindow, td.Cost.CostUSD)
+	if td.Error != "" {
+		return errors.New(td.Error)
+	}
+	return nil
+}

@@ -1,0 +1,4 @@
+/bitmask
+*.log
+*.swp
+.DS_Store
