@@ -130,6 +130,53 @@ var modelCapTable = []modelCapRule{
 		SupportsPromptCacheKey: false, SupportsStreamOptions: true,
 		SupportsEffort: false, EffortCacheSafe: false,
 		ContextWindow: 128_000, DefaultMaxTokens: 8192,
+		Pricing: Pricing{InputPerM: 0.28, OutputPerM: 0.42, CacheReadPerM: 0.028},
+	}},
+	// Native Gemini API (generativelanguage) with implicit caching.
+	{provider: "gemini", prefix: "gemini-3", caps: ModelCaps{
+		Provider: "gemini", MinCacheTokens: 1024,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 1_048_576, DefaultMaxTokens: 16384,
+		Pricing: Pricing{InputPerM: 2.0, OutputPerM: 12.0, CacheReadPerM: 0.2},
+	}},
+	{provider: "gemini", prefix: "gemini-2.5-pro", caps: ModelCaps{
+		Provider: "gemini", MinCacheTokens: 1024,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 1_048_576, DefaultMaxTokens: 16384,
+		Pricing: Pricing{InputPerM: 1.25, OutputPerM: 10.0, CacheReadPerM: 0.125},
+	}},
+	{provider: "gemini", prefix: "gemini-2.5-flash-lite", caps: ModelCaps{
+		Provider: "gemini", MinCacheTokens: 1024,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 1_048_576, DefaultMaxTokens: 16384,
+		Pricing: Pricing{InputPerM: 0.10, OutputPerM: 0.40, CacheReadPerM: 0.01},
+	}},
+	{provider: "gemini", prefix: "gemini-2.5-flash", caps: ModelCaps{
+		Provider: "gemini", MinCacheTokens: 1024,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 1_048_576, DefaultMaxTokens: 16384,
+		Pricing: Pricing{InputPerM: 0.30, OutputPerM: 2.50, CacheReadPerM: 0.03},
+	}},
+	{provider: "gemini", prefix: "gemini-", caps: ModelCaps{
+		Provider: "gemini", MinCacheTokens: 1024,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 1_048_576, DefaultMaxTokens: 16384,
+	}},
+	// Antigravity subscription gateway: quota-based, zero marginal USD cost.
+	{provider: "antigravity", prefix: "gemini-", caps: ModelCaps{
+		Provider: "antigravity", MinCacheTokens: 1024,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 1_048_576, DefaultMaxTokens: 16384,
+	}},
+	{provider: "antigravity", prefix: "claude-", caps: ModelCaps{
+		Provider: "antigravity", MinCacheTokens: 1024,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 200_000, DefaultMaxTokens: 16384,
+	}},
+	{provider: "antigravity", prefix: "gpt-oss-", caps: ModelCaps{
+		Provider: "antigravity", MinCacheTokens: 1024,
+		SupportsEffort: true, EffortCacheSafe: true,
+		ContextWindow: 131_072, DefaultMaxTokens: 16384,
 	}},
 }
 
@@ -153,6 +200,16 @@ func LookupModelCaps(providerName, model string) ModelCaps {
 			EffortCacheSafe:       false,
 			ContextWindow:         200_000,
 			DefaultMaxTokens:      4096,
+		}
+	}
+	if p == "gemini" || p == "antigravity" {
+		return ModelCaps{
+			Provider:         p,
+			MinCacheTokens:   1024,
+			SupportsEffort:   true,
+			EffortCacheSafe:  true,
+			ContextWindow:    1_048_576,
+			DefaultMaxTokens: 16384,
 		}
 	}
 	return ModelCaps{

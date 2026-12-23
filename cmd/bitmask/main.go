@@ -18,6 +18,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
 
+	bitmaskauth "github.com/xCaptaiN09/bitmask/internal/auth"
 	"github.com/xCaptaiN09/bitmask/internal/config"
 	"github.com/xCaptaiN09/bitmask/internal/engine"
 	"github.com/xCaptaiN09/bitmask/internal/eval"
@@ -51,6 +52,12 @@ func run(args []string) error {
 			return cmdEval(args[1:])
 		case "setup":
 			return cmdSetup(args[1:])
+		case "login":
+			return cmdLogin(args[1:])
+		case "logout":
+			return cmdLogout(args[1:])
+		case "auth":
+			return cmdAuthStatus()
 		case "version", "--version", "-v":
 			fmt.Println("bitmask " + version)
 			return nil
@@ -375,6 +382,79 @@ func cmdSetup(args []string) error {
 	}
 	_, err := runInteractiveSetup(*cfgPath)
 	return err
+}
+
+func cmdLogin(args []string) error {
+	fs := flag.NewFlagSet("login", flag.ContinueOnError)
+	noBrowser := fs.Bool("no-browser", false, "print the URL instead of opening a browser")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	target := "codex"
+	if fs.NArg() > 0 {
+		target = strings.ToLower(fs.Arg(0))
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var cred bitmaskauth.Credential
+	var err error
+	switch target {
+	case "codex", "chatgpt", "openai":
+		cred, err = bitmaskauth.LoginCodex(ctx, !*noBrowser)
+	case "antigravity", "google":
+		cred, err = bitmaskauth.LoginAntigravity(ctx, !*noBrowser)
+	default:
+		return fmt.Errorf("unknown login target %q (expected codex or antigravity)", target)
+	}
+	if err != nil {
+		return err
+	}
+	who := cred.Email
+	if who == "" {
+		who = "account"
+	}
+	fmt.Printf("Logged in to %s as %s\n", target, who)
+	if cred.ProjectID != "" {
+		fmt.Printf("Code Assist project: %s\n", cred.ProjectID)
+	}
+	fmt.Printf("Start with: bitmask --provider %s\n", target)
+	return nil
+}
+
+func cmdLogout(args []string) error {
+	target := "codex"
+	if len(args) > 0 {
+		target = strings.ToLower(args[0])
+	}
+	if err := bitmaskauth.Delete(target); err != nil {
+		return err
+	}
+	fmt.Printf("Logged out of %s\n", target)
+	return nil
+}
+
+func cmdAuthStatus() error {
+	s, err := bitmaskauth.Load()
+	if err != nil {
+		return err
+	}
+	if len(s.Providers) == 0 {
+		fmt.Println("no subscription logins (bitmask login codex | bitmask login antigravity)")
+		return nil
+	}
+	for name, c := range s.Providers {
+		state := "valid"
+		if !c.Valid() {
+			state = "expired (auto-refreshes on next use)"
+		}
+		who := c.Email
+		if who == "" {
+			who = c.AccountID
+		}
+		fmt.Printf("%-12s %s  %s\n", name, state, who)
+	}
+	return nil
 }
 
 func cmdDefault(args []string) error {

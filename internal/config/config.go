@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	bitmaskauth "github.com/xCaptaiN09/bitmask/internal/auth"
 	"github.com/xCaptaiN09/bitmask/internal/provider"
 	"github.com/xCaptaiN09/bitmask/internal/session"
 )
@@ -78,8 +79,19 @@ func Load(configPath string) (Config, error) {
 			prov = "anthropic"
 		case strings.TrimSpace(os.Getenv("OPENAI_API_KEY")) != "":
 			prov = "openai"
+		case strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "":
+			prov = "gemini"
 		default:
-			prov = "anthropic"
+			if s, err := bitmaskauth.Load(); err == nil {
+				if _, ok := s.Get("codex"); ok {
+					prov = "codex"
+				} else if _, ok := s.Get("antigravity"); ok {
+					prov = "antigravity"
+				}
+			}
+			if prov == "" {
+				prov = "anthropic"
+			}
 		}
 	}
 
@@ -190,6 +202,12 @@ func DefaultModel(providerName string) string {
 	switch strings.ToLower(strings.TrimSpace(providerName)) {
 	case "openai":
 		return defaultOpenAIModel
+	case "gemini":
+		return "gemini-2.5-flash"
+	case "codex":
+		return "gpt-5.4"
+	case "antigravity":
+		return "gemini-3-flash"
 	default:
 		return defaultAnthropicModel
 	}
@@ -256,8 +274,53 @@ func BuildProvider(cfg Config) (provider.Provider, error) {
 			EnableStreamOptions:  cfg.EnableStreamOptions,
 		}), nil
 
+	case "gemini":
+		var auth provider.AuthProvider
+		switch {
+		case cfg.APIKey != "":
+			auth = provider.StaticHeaderAuth{Header: "x-goog-api-key", Value: cfg.APIKey}
+		case cfg.APIKeyEnv != "":
+			auth = provider.EnvHeaderAuth{Header: "x-goog-api-key", EnvVar: cfg.APIKeyEnv}
+		default:
+			auth = provider.EnvHeaderAuth{Header: "x-goog-api-key", EnvVar: "GEMINI_API_KEY"}
+		}
+		return provider.NewGeminiClient(provider.GeminiConfig{
+			BaseURL: cfg.BaseURL,
+			Auth:    auth,
+		}), nil
+
+	case "codex":
+		return provider.NewCodexClient(provider.CodexConfig{
+			BaseURL: cfg.BaseURL,
+			Auth: &bitmaskauth.BearerAuth{
+				Provider: "codex",
+				Refresh:  bitmaskauth.RefreshCodex,
+				Headers: func(c bitmaskauth.Credential) map[string]string {
+					return map[string]string{"ChatGPT-Account-ID": c.AccountID}
+				},
+			},
+		}), nil
+
+	case "antigravity":
+		projectID := ""
+		if s, err := bitmaskauth.Load(); err == nil {
+			if c, ok := s.Get("antigravity"); ok {
+				projectID = c.ProjectID
+			}
+		}
+		return provider.NewGeminiClient(provider.GeminiConfig{
+			BaseURL:     cfg.BaseURL,
+			Antigravity: true,
+			ProjectID:   projectID,
+			UserAgent:   bitmaskauth.AntigravityUserAgent,
+			Auth: &bitmaskauth.BearerAuth{
+				Provider: "antigravity",
+				Refresh:  bitmaskauth.RefreshAntigravity,
+			},
+		}), nil
+
 	default:
-		return nil, fmt.Errorf("unsupported provider %q (expected anthropic or openai)", cfg.Provider)
+		return nil, fmt.Errorf("unsupported provider %q (expected anthropic, openai, gemini, codex, antigravity)", cfg.Provider)
 	}
 }
 

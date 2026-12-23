@@ -137,10 +137,11 @@ type redactedThinkingBlockWire struct {
 }
 
 type toolUseBlockWire struct {
-	Type  BlockType       `json:"type"`
-	ID    string          `json:"id"`
-	Name  string          `json:"name"`
-	Input json.RawMessage `json:"input"`
+	Type      BlockType       `json:"type"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	Signature string          `json:"signature,omitempty"`
 }
 
 type toolResultBlockWire struct {
@@ -173,7 +174,7 @@ func (b ContentBlock) MarshalJSON() ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("tool_use block %q input: %w", b.ID, err)
 		}
-		return marshalCanonicalJSON(toolUseBlockWire{Type: b.Type, ID: b.ID, Name: b.Name, Input: input})
+		return marshalCanonicalJSON(toolUseBlockWire{Type: b.Type, ID: b.ID, Name: b.Name, Input: input, Signature: b.Signature})
 	case BlockToolResult:
 		return marshalCanonicalJSON(toolResultBlockWire{
 			Type:      b.Type,

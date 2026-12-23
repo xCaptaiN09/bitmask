@@ -2,42 +2,66 @@ package config
 
 // ProviderPreset defines a friendly zero-URL setup preset.
 type ProviderPreset struct {
-	ID            string
-	Name          string
-	Tag           string
-	Description   string
-	Provider      string // "anthropic" or "openai"
-	BaseURL       string
-	EnvVar        string
-	NoKey         bool
-	NeedsURL      bool
-	AskRolling    bool
-	Models        []string
-	DefaultModel  string
+	ID           string
+	Name         string
+	Tag          string
+	Description  string
+	Provider     string // anthropic | openai | gemini | codex | antigravity
+	BaseURL      string
+	EnvVar       string
+	NoKey        bool
+	NeedsURL     bool
+	AskRolling   bool
+	OAuth        bool   // subscription login via browser instead of API key
+	Group        string // "api" | "subscription" | "local"
+	Models       []string
+	DefaultModel string
 }
 
 // Presets returns the built-in setup presets shown in the interactive wizard.
 func Presets() []ProviderPreset {
 	return []ProviderPreset{
 		{
+			ID:           "codex",
+			Name:         "ChatGPT / Codex",
+			Tag:          "SUBSCRIPTION",
+	Description:  "Sign in with your ChatGPT Plus/Pro plan — no API key",
+			Provider:     "codex",
+			OAuth:        true,
+			Group:        "subscription",
+			Models:       []string{"gpt-5.4", "gpt-5.4-mini", "gpt-5.6", "gpt-5.6-codex"},
+			DefaultModel: "gpt-5.4",
+		},
+		{
+			ID:           "antigravity",
+			Name:         "Google Antigravity",
+			Tag:          "SUBSCRIPTION",
+	Description:  "Sign in with Google — Gemini & Claude via your Antigravity plan",
+			Provider:     "antigravity",
+			OAuth:        true,
+			Group:        "subscription",
+			Models:       []string{"gemini-3-flash", "gemini-3-pro", "claude-sonnet-4-6", "claude-opus-4-6-thinking"},
+			DefaultModel: "gemini-3-flash",
+		},
+		{
 			ID:           "gemini",
 			Name:         "Gemini",
 			Tag:          "FREE TIER",
-			Description:  "Google AI Studio via OpenAI-compatible API",
-			Provider:     "openai",
-			BaseURL:      "https://generativelanguage.googleapis.com/v1beta/openai/",
+	Description:  "Google AI Studio API key — native Gemini with thinking",
+			Provider:     "gemini",
 			EnvVar:       "GEMINI_API_KEY",
-			Models:       []string{"gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"},
+			Group:        "api",
+			Models:       []string{"gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-3-pro-preview"},
 			DefaultModel: "gemini-2.5-flash",
 		},
 		{
 			ID:           "anthropic",
 			Name:         "Anthropic",
 			Tag:          "CACHING",
-			Description:  "Claude direct API with automatic cache_control",
+	Description:  "Claude direct API with automatic cache_control",
 			Provider:     "anthropic",
-			BaseURL:      "",
 			EnvVar:       "ANTHROPIC_API_KEY",
+			Group:        "api",
 			Models:       []string{"claude-sonnet-4-6", "claude-opus-4-6", "claude-haiku-4-5", "claude-sonnet-5-5"},
 			DefaultModel: "claude-sonnet-4-6",
 		},
@@ -45,10 +69,10 @@ func Presets() []ProviderPreset {
 			ID:           "openai",
 			Name:         "OpenAI",
 			Tag:          "DIRECT",
-			Description:  "OpenAI API with stable prompt_cache_key",
+	Description:  "OpenAI API with stable prompt_cache_key",
 			Provider:     "openai",
-			BaseURL:      "",
 			EnvVar:       "OPENAI_API_KEY",
+			Group:        "api",
 			Models:       []string{"gpt-4.1", "gpt-5", "o4-mini", "gpt-5.6"},
 			DefaultModel: "gpt-4.1",
 		},
@@ -56,10 +80,11 @@ func Presets() []ProviderPreset {
 			ID:           "deepseek",
 			Name:         "DeepSeek",
 			Tag:          "CHEAP",
-			Description:  "DeepSeek API with cache-hit token tracking",
+	Description:  "DeepSeek API with cache-hit token tracking",
 			Provider:     "openai",
 			BaseURL:      "https://api.deepseek.com/v1",
 			EnvVar:       "DEEPSEEK_API_KEY",
+			Group:        "api",
 			Models:       []string{"deepseek-chat", "deepseek-reasoner"},
 			DefaultModel: "deepseek-chat",
 		},
@@ -67,33 +92,132 @@ func Presets() []ProviderPreset {
 			ID:           "openrouter",
 			Name:         "OpenRouter",
 			Tag:          "MULTI",
-			Description:  "Unified API across Claude, GPT, Gemini & open models",
+	Description:  "Unified API across Claude, GPT, Gemini & open models",
 			Provider:     "openai",
 			BaseURL:      "https://openrouter.ai/api/v1",
 			EnvVar:       "OPENROUTER_API_KEY",
+			Group:        "api",
 			Models:       []string{"anthropic/claude-sonnet-4.5", "openai/gpt-4.1", "google/gemini-2.5-flash"},
 			DefaultModel: "anthropic/claude-sonnet-4.5",
+		},
+		{
+			ID:           "groq",
+			Name:         "Groq",
+			Tag:          "FAST",
+	Description:  "Ultra-fast inference for open models",
+			Provider:     "openai",
+			BaseURL:      "https://api.groq.com/openai/v1",
+			EnvVar:       "GROQ_API_KEY",
+			Group:        "api",
+			Models:       []string{"llama-3.3-70b-versatile", "qwen/qwen3-32b", "moonshotai/kimi-k2-instruct"},
+			DefaultModel: "llama-3.3-70b-versatile",
+		},
+		{
+			ID:           "mistral",
+			Name:         "Mistral",
+			Tag:          "EU",
+	Description:  "Mistral API — codestral and large models",
+			Provider:     "openai",
+			BaseURL:      "https://api.mistral.ai/v1",
+			EnvVar:       "MISTRAL_API_KEY",
+			Group:        "api",
+			Models:       []string{"codestral-latest", "mistral-large-latest"},
+			DefaultModel: "codestral-latest",
+		},
+		{
+			ID:           "xai",
+			Name:         "xAI Grok",
+			Tag:          "GROK",
+	Description:  "Grok models via xAI API",
+			Provider:     "openai",
+			BaseURL:      "https://api.x.ai/v1",
+			EnvVar:       "XAI_API_KEY",
+			Group:        "api",
+			Models:       []string{"grok-4", "grok-3-mini"},
+			DefaultModel: "grok-4",
+		},
+		{
+			ID:           "together",
+			Name:         "Together",
+			Tag:          "OPEN",
+	Description:  "Open-model hosting with many model families",
+			Provider:     "openai",
+			BaseURL:      "https://api.together.xyz/v1",
+			EnvVar:       "TOGETHER_API_KEY",
+			Group:        "api",
+			Models:       []string{"Qwen/Qwen3-Coder-480B-A35B-Instruct", "deepseek-ai/DeepSeek-V3"},
+			DefaultModel: "Qwen/Qwen3-Coder-480B-A35B-Instruct",
+		},
+		{
+			ID:           "cerebras",
+			Name:         "Cerebras",
+			Tag:          "FAST",
+	Description:  "Wafer-scale fast inference for open models",
+			Provider:     "openai",
+			BaseURL:      "https://api.cerebras.ai/v1",
+			EnvVar:       "CEREBRAS_API_KEY",
+			Group:        "api",
+			Models:       []string{"qwen-3-coder-480b", "llama-3.3-70b"},
+			DefaultModel: "qwen-3-coder-480b",
+		},
+		{
+			ID:           "zai",
+			Name:         "Z.ai GLM",
+			Tag:          "GLM",
+	Description:  "GLM coding models via Z.ai",
+			Provider:     "openai",
+			BaseURL:      "https://api.z.ai/api/paas/v4",
+			EnvVar:       "ZAI_API_KEY",
+			Group:        "api",
+			Models:       []string{"glm-4.6", "glm-4.5-air"},
+			DefaultModel: "glm-4.6",
+		},
+		{
+			ID:           "moonshot",
+			Name:         "Moonshot Kimi",
+			Tag:          "KIMI",
+	Description:  "Kimi models via Moonshot API",
+			Provider:     "openai",
+			BaseURL:      "https://api.moonshot.ai/v1",
+			EnvVar:       "MOONSHOT_API_KEY",
+			Group:        "api",
+			Models:       []string{"kimi-k2-0905-preview", "kimi-k2-turbo-preview"},
+			DefaultModel: "kimi-k2-0905-preview",
 		},
 		{
 			ID:           "ollama",
 			Name:         "Ollama",
 			Tag:          "LOCAL",
-			Description:  "Local OpenAI-compatible server (no API key)",
+	Description:  "Local OpenAI-compatible server (no API key)",
 			Provider:     "openai",
 			BaseURL:      "http://localhost:11434/v1",
 			NoKey:        true,
+			Group:        "local",
 			Models:       []string{"qwen2.5-coder", "deepseek-r1", "llama3.2"},
 			DefaultModel: "qwen2.5-coder",
+		},
+		{
+			ID:           "lmstudio",
+			Name:         "LM Studio",
+			Tag:          "LOCAL",
+	Description:  "Local LM Studio server (no API key)",
+			Provider:     "openai",
+			BaseURL:      "http://localhost:1234/v1",
+			NoKey:        true,
+			Group:        "local",
+			Models:       []string{"local-model"},
+			DefaultModel: "local-model",
 		},
 		{
 			ID:           "custom",
 			Name:         "Custom",
 			Tag:          "RELAY",
-			Description:  "Any OpenAI- or Anthropic-compatible endpoint",
+	Description:  "Any OpenAI- or Anthropic-compatible endpoint",
 			Provider:     "openai",
 			EnvVar:       "BITMASK_API_KEY",
 			NeedsURL:     true,
 			AskRolling:   true,
+			Group:        "api",
 			Models:       []string{},
 			DefaultModel: "",
 		},
