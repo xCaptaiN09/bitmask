@@ -59,9 +59,11 @@ func Load(configPath string) (Config, error) {
 
 	fc, exists, loadErr := LoadFile(configPath)
 
-	prov := strings.ToLower(strings.TrimSpace(os.Getenv("BITMASK_PROVIDER")))
+	envProv := strings.ToLower(strings.TrimSpace(os.Getenv("BITMASK_PROVIDER")))
+	fileProv := strings.ToLower(strings.TrimSpace(fc.Provider))
+	prov := envProv
 	if prov == "" {
-		prov = strings.ToLower(strings.TrimSpace(fc.Provider))
+		prov = fileProv
 	}
 	if prov == "" {
 		switch {
@@ -74,19 +76,26 @@ func Load(configPath string) (Config, error) {
 		}
 	}
 
+	// Only inherit provider-specific fields from config.json when the active
+	// provider matches the file's provider so keys/models/URLs never leak across providers.
+	sameFileProv := fileProv == "" || prov == fileProv
+
 	baseURL := strings.TrimSpace(os.Getenv("BITMASK_BASE_URL"))
-	if baseURL == "" {
+	if baseURL == "" && sameFileProv {
 		baseURL = strings.TrimSpace(fc.BaseURL)
 	}
 
 	apiKey := strings.TrimSpace(os.Getenv("BITMASK_API_KEY"))
-	apiKeyEnv := strings.TrimSpace(fc.APIKeyEnv)
-	if apiKey == "" {
-		apiKey = strings.TrimSpace(fc.APIKey)
+	apiKeyEnv := ""
+	if sameFileProv {
+		apiKeyEnv = strings.TrimSpace(fc.APIKeyEnv)
+		if apiKey == "" {
+			apiKey = strings.TrimSpace(fc.APIKey)
+		}
 	}
 
 	model := strings.TrimSpace(os.Getenv("BITMASK_MODEL"))
-	if model == "" {
+	if model == "" && sameFileProv {
 		model = strings.TrimSpace(fc.Model)
 	}
 	if model == "" {
@@ -115,7 +124,7 @@ func Load(configPath string) (Config, error) {
 		sessionsDir = session.DefaultSessionsDir()
 	}
 
-	rolling := fc.UseRollingCacheControl
+	rolling := sameFileProv && fc.UseRollingCacheControl
 	if strings.TrimSpace(os.Getenv("BITMASK_ROLLING_CACHE")) != "" {
 		rolling = envBool("BITMASK_ROLLING_CACHE")
 	}

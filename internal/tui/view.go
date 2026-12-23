@@ -45,9 +45,10 @@ func (m Model) renderStatusBar() string {
 	if cache == "WARM" && s.CacheTTLRemainSec > 0 {
 		cache = fmt.Sprintf("WARM %dm%02ds", s.CacheTTLRemainSec/60, s.CacheTTLRemainSec%60)
 	}
+
+	avail := max(m.width-2, 20)
 	left := m.styles.barStrong.Render("bm") +
 		m.styles.barMuted.Render(fmt.Sprintf(" · %s · %s · %s · %s", shortID(s.SessionID), s.Mode, s.Model, s.Effort))
-
 	right := m.styles.barMuted.Render(fmt.Sprintf("CACHE %s %.0f%% · CTX %s/%s · $%.4f",
 		cache, s.CacheHitRatio*100, fmtTokens(s.LastPromptTokens), fmtTokens(s.ContextWindow), s.CostUSD))
 
@@ -61,7 +62,23 @@ func (m Model) renderStatusBar() string {
 		right = m.styles.barStrong.Render(spinnerFrames[m.spinIdx]+" "+label) + m.styles.barMuted.Render(" · ") + right
 	}
 
-	gap := m.width - 2 - lipgloss.Width(left) - lipgloss.Width(right)
+	// Compact progressively on narrow terminals so CACHE, CTX, and $cost never clip.
+	if lipgloss.Width(left)+1+lipgloss.Width(right) > avail {
+		left = m.styles.barStrong.Render("bm") +
+			m.styles.barMuted.Render(fmt.Sprintf(" · %s · %s · %s", shortID(s.SessionID), s.Mode, s.Effort))
+		right = m.styles.barMuted.Render(fmt.Sprintf("%s %.0f%% · %s/%s · $%.4f",
+			cache, s.CacheHitRatio*100, fmtTokens(s.LastPromptTokens), fmtTokens(s.ContextWindow), s.CostUSD))
+		if m.statusNote != "" {
+			right = m.styles.barStrong.Render(m.statusNote) + m.styles.barMuted.Render(" · ") + right
+		} else if m.snap.TurnActive {
+			right = m.styles.barStrong.Render(spinnerFrames[m.spinIdx]) + m.styles.barMuted.Render(" ") + right
+		}
+	}
+	if lipgloss.Width(left)+1+lipgloss.Width(right) > avail {
+		left = m.styles.barStrong.Render("bm") + m.styles.barMuted.Render(" · "+shortID(s.SessionID))
+	}
+
+	gap := avail - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 1 {
 		gap = 1
 	}
@@ -165,16 +182,17 @@ func (m Model) renderTranscript() string {
 
 func (m Model) renderWelcome() string {
 	s := m.snap
+	wrapW := max(m.width-2, 20)
 	lines := []string{
 		m.styles.mdHeading.Render("bitmask"),
-		m.styles.systemNote.Render(fmt.Sprintf("session %s  ·  %s  ·  %s  ·  effort %s", shortID(s.SessionID), s.Mode, s.Model, s.Effort)),
+		m.styles.systemNote.Width(wrapW).Render(fmt.Sprintf("session %s  ·  %s  ·  %s  ·  effort %s", shortID(s.SessionID), s.Mode, s.Model, s.Effort)),
 	}
 	if s.RepoPath != "" {
-		lines = append(lines, m.styles.systemNote.Render("repo "+s.RepoPath))
+		lines = append(lines, m.styles.systemNote.Width(wrapW).Render("repo "+s.RepoPath))
 	}
 	lines = append(lines,
 		"",
-		m.styles.systemNote.Render("enter send  ·  shift+enter newline  ·  tab complete  ·  up/down history  ·  ctrl+c cancel/quit  ·  /help"),
+		m.styles.systemNote.Width(wrapW).Render("enter send  ·  shift+enter newline  ·  tab complete  ·  up/down history  ·  ctrl+c cancel/quit  ·  /help"),
 	)
 	return strings.Join(lines, "\n")
 }

@@ -360,6 +360,31 @@ func TestTUIMarkdownAutocompleteHistoryAndSpinner(t *testing.T) {
 	}
 }
 
+func TestTUINarrow80ColumnStatusBarAndWelcomeNoClip(t *testing.T) {
+	m := New(Config{
+		Client: &fakeClient{},
+		InitialSnap: protocol.SessionSnapshot{
+			SessionID:         "20261223T060000Z-abcdef01",
+			Mode:              session.ModeGuided,
+			Model:             "claude-sonnet-5-5",
+			Effort:            "medium",
+			CacheState:        "WARM",
+			CacheTTLRemainSec: 220,
+			LastPromptTokens:  12400,
+			ContextWindow:     200000,
+			CostUSD:           0.0123,
+			CacheHitRatio:     0.92,
+		},
+	})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	content := next.(Model).View().Content
+	for _, want := range []string{"abcdef01", "WARM 3m40s", "92%", "12.4K/200.0K", "$0.0123", "/help"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("80-column view clipped %q:\n%s", want, content)
+		}
+	}
+}
+
 func TestTUIApprovalKeysOnceCacheDenyAndIdleQuit(t *testing.T) {
 	for _, tc := range []struct {
 		key       rune

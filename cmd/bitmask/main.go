@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
@@ -86,7 +87,12 @@ func bindCommonFlags(fs *flag.FlagSet, base config.Config) *commonFlags {
 	return cf
 }
 
-func (cf *commonFlags) toConfig(base config.Config) (config.Config, error) {
+func (cf *commonFlags) toConfig(fs *flag.FlagSet, base config.Config) (config.Config, error) {
+	explicit := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		explicit[f.Name] = true
+	})
+
 	mode, err := config.ValidateMode(cf.mode)
 	if err != nil {
 		return config.Config{}, err
@@ -95,7 +101,25 @@ func (cf *commonFlags) toConfig(base config.Config) (config.Config, error) {
 	if err != nil {
 		return config.Config{}, err
 	}
-	base.Provider = strings.ToLower(strings.TrimSpace(cf.provider))
+	newProv := strings.ToLower(strings.TrimSpace(cf.provider))
+	if newProv != base.Provider {
+		// Do not leak API keys, base URLs, model IDs, or relay flags from another provider's config.
+		base.APIKey = strings.TrimSpace(os.Getenv("BITMASK_API_KEY"))
+		base.APIKeyEnv = ""
+		if !explicit["base-url"] {
+			cf.baseURL = strings.TrimSpace(os.Getenv("BITMASK_BASE_URL"))
+		}
+		if !explicit["model"] {
+			cf.model = strings.TrimSpace(os.Getenv("BITMASK_MODEL"))
+			if cf.model == "" {
+				cf.model = config.DefaultModel(newProv)
+			}
+		}
+		if !explicit["rolling-cache"] {
+			cf.rolling = false
+		}
+	}
+	base.Provider = newProv
 	base.BaseURL = strings.TrimSpace(cf.baseURL)
 	base.Model = strings.TrimSpace(cf.model)
 	base.Mode = mode
@@ -108,12 +132,16 @@ func (cf *commonFlags) toConfig(base config.Config) (config.Config, error) {
 }
 
 func cmdServe(args []string) error {
+	base, err := config.Load("")
+	if err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	cf := bindCommonFlags(fs, config.LoadFromEnv())
+	cf := bindCommonFlags(fs, base)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg, err := cf.toConfig(config.LoadFromEnv())
+	cfg, err := cf.toConfig(fs, base)
 	if err != nil {
 		return err
 	}
@@ -158,14 +186,27 @@ func cmdSessions(args []string) error {
 			title = "(empty)"
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t$%.4f\t%s\t%s\n",
-			m.SessionID, m.Mode, m.Model, m.Turns, m.CostUSD, m.UpdatedAt, title)
+			m.SessionID, m.Mode, m.Model, m.Turns, m.CostUSD, fmtShortTime(m.UpdatedAt), title)
 	}
 	return tw.Flush()
 }
 
+func fmtShortTime(raw string) string {
+	if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return ts.UTC().Format("2006-01-02 15:04")
+	}
+	if len(raw) > 16 {
+		return raw[:16]
+	}
+	return raw
+}
+
 func cmdEval(args []string) error {
+	base, err := config.Load("")
+	if err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
-	base := config.LoadFromEnv()
 	providerName := fs.String("provider", base.Provider, "provider (anthropic or openai)")
 	baseURL := fs.String("base-url", base.BaseURL, "provider API base URL override")
 	model := fs.String("model", base.Model, "model ID")
@@ -181,11 +222,29 @@ func cmdEval(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	explicit := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		explicit[f.Name] = true
+	})
 	validEffort, err := config.ValidateEffort(*effort)
 	if err != nil {
 		return err
 	}
-	base.Provider = strings.ToLower(strings.TrimSpace(*providerName))
+	newProv := strings.ToLower(strings.TrimSpace(*providerName))
+	if newProv != base.Provider {
+		base.APIKey = strings.TrimSpace(os.Getenv("BITMASK_API_KEY"))
+		base.APIKeyEnv = ""
+		if !explicit["base-url"] {
+			*baseURL = strings.TrimSpace(os.Getenv("BITMASK_BASE_URL"))
+		}
+		if !explicit["model"] {
+			*model = config.DefaultModel(newProv)
+		}
+		if !explicit["rolling-cache"] {
+			*rolling = false
+		}
+	}
+	base.Provider = newProv
 	base.BaseURL = strings.TrimSpace(*baseURL)
 	base.Model = strings.TrimSpace(*model)
 	base.Effort = validEffort
@@ -220,8 +279,11 @@ func cmdEval(args []string) error {
 }
 
 func cmdRun(args []string) error {
+	base, err := config.Load("")
+	if err != nil {
+		return err
+	}
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	base := config.LoadFromEnv()
 	cf := bindCommonFlags(fs, base)
 	cont := fs.Bool("continue", false, "resume latest session in current repo")
 	resumeID := fs.String("resume", "", "resume session by ID")
@@ -232,7 +294,7 @@ func cmdRun(args []string) error {
 	if prompt == "" {
 		return errors.New("usage: bitmask run [flags] <prompt>")
 	}
-	cfg, err := cf.toConfig(base)
+	cfg, err := cf.toConfig(fs, base)
 	if err != nil {
 		return err
 	}
@@ -280,7 +342,7 @@ func cmdDefault(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	cfg, err := cf.toConfig(base)
+	cfg, err := cf.toConfig(fs, base)
 	if err != nil {
 		return err
 	}

@@ -70,6 +70,17 @@ func TestConfigFileSaveLoadAndPrecedence(t *testing.T) {
 	if cfg2.Model != "env-model" || cfg2.Effort != "low" || cfg2.Provider != "openai" {
 		t.Fatalf("unexpected env-overridden config: %+v", cfg2)
 	}
+
+	// Switching BITMASK_PROVIDER must NOT leak the other provider's key, URL, model, or rolling flag.
+	t.Setenv("BITMASK_MODEL", "")
+	t.Setenv("BITMASK_PROVIDER", "anthropic")
+	cfg3, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load switched provider: %v", err)
+	}
+	if cfg3.Provider != "anthropic" || cfg3.APIKey != "" || cfg3.BaseURL != "" || cfg3.Model != config.DefaultModel("anthropic") || cfg3.UseRollingCacheControl {
+		t.Fatalf("provider-specific fields leaked across provider switch: %+v", cfg3)
+	}
 }
 
 func TestRunSetupFlows(t *testing.T) {
