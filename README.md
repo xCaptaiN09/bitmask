@@ -14,7 +14,8 @@ CGO_ENABLED=0 go test -v ./... && CGO_ENABLED=0 go vet ./...
 ## Subcommands & Flags
 
 ```sh
-bitmask                       # interactive Bubble Tea v2 TUI
+bitmask                       # interactive TUI (runs first-run setup if unconfigured)
+bitmask setup                 # configure provider, endpoint, key, model, mode, effort
 bitmask --continue            # resume latest session in current repo
 bitmask --resume <id>         # resume specific session by ID
 bitmask sessions [--all]      # list saved sessions (current repo by default)

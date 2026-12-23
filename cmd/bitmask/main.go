@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/term"
 
 	"github.com/xCaptaiN09/bitmask/internal/config"
 	"github.com/xCaptaiN09/bitmask/internal/engine"
@@ -42,6 +43,8 @@ func run(args []string) error {
 			return cmdSessions(args[1:])
 		case "eval":
 			return cmdEval(args[1:])
+		case "setup":
+			return cmdSetup(args[1:])
 		}
 	}
 	return cmdDefault(args)
@@ -236,9 +239,41 @@ func cmdRun(args []string) error {
 	return runHeadless(cfg, *cont, *resumeID, prompt)
 }
 
+func cmdSetup(args []string) error {
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	cfgPath := fs.String("config", config.DefaultConfigPath(), "config file path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	_, err := config.RunSetup(config.SetupOptions{
+		In:         os.Stdin,
+		Out:        os.Stdout,
+		ConfigPath: *cfgPath,
+	})
+	return err
+}
+
 func cmdDefault(args []string) error {
+	base, err := config.Load("")
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 && config.NeedsSetup(base.ConfigExists) && term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()) {
+		if _, err := config.RunSetup(config.SetupOptions{
+			In:         os.Stdin,
+			Out:        os.Stdout,
+			ConfigPath: base.ConfigPath,
+		}); err != nil {
+			return err
+		}
+		fmt.Println()
+		base, err = config.Load(base.ConfigPath)
+		if err != nil {
+			return err
+		}
+	}
+
 	fs := flag.NewFlagSet("bitmask", flag.ContinueOnError)
-	base := config.LoadFromEnv()
 	cf := bindCommonFlags(fs, base)
 	cont := fs.Bool("continue", false, "resume latest session in current repo")
 	resumeID := fs.String("resume", "", "resume session by ID")

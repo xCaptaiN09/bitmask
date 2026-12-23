@@ -21,6 +21,8 @@ const (
 // Config holds process startup configuration. Session-scoped changes such as
 // /effort never mutate persisted global config.
 type Config struct {
+	ConfigPath             string
+	ConfigExists           bool
 	Provider               string
 	BaseURL                string
 	APIKey                 string
@@ -37,8 +39,17 @@ type Config struct {
 	EnableStreamOptions    *bool
 }
 
-// LoadFromEnv returns Config seeded with defaults and environment variables.
+// LoadFromEnv loads config with precedence: env vars > config file > defaults.
 func LoadFromEnv() Config {
+	cfg, _ := Load(DefaultConfigPath())
+	return cfg
+}
+
+// Load reads config from path, overlays env vars, and applies built-in defaults.
+func Load(configPath string) (Config, error) {
+	if strings.TrimSpace(configPath) == "" {
+		configPath = DefaultConfigPath()
+	}
 	wd, _ := os.Getwd()
 	if wd != "" {
 		if abs, err := filepath.Abs(wd); err == nil {
@@ -46,7 +57,12 @@ func LoadFromEnv() Config {
 		}
 	}
 
+	fc, exists, loadErr := LoadFile(configPath)
+
 	prov := strings.ToLower(strings.TrimSpace(os.Getenv("BITMASK_PROVIDER")))
+	if prov == "" {
+		prov = strings.ToLower(strings.TrimSpace(fc.Provider))
+	}
 	if prov == "" {
 		switch {
 		case strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")) != "":
@@ -58,17 +74,38 @@ func LoadFromEnv() Config {
 		}
 	}
 
+	baseURL := strings.TrimSpace(os.Getenv("BITMASK_BASE_URL"))
+	if baseURL == "" {
+		baseURL = strings.TrimSpace(fc.BaseURL)
+	}
+
+	apiKey := strings.TrimSpace(os.Getenv("BITMASK_API_KEY"))
+	apiKeyEnv := strings.TrimSpace(fc.APIKeyEnv)
+	if apiKey == "" {
+		apiKey = strings.TrimSpace(fc.APIKey)
+	}
+
 	model := strings.TrimSpace(os.Getenv("BITMASK_MODEL"))
+	if model == "" {
+		model = strings.TrimSpace(fc.Model)
+	}
 	if model == "" {
 		model = DefaultModel(prov)
 	}
 
-	mode := session.Mode(strings.ToLower(strings.TrimSpace(os.Getenv("BITMASK_MODE"))))
+	rawMode := strings.ToLower(strings.TrimSpace(os.Getenv("BITMASK_MODE")))
+	if rawMode == "" {
+		rawMode = strings.ToLower(strings.TrimSpace(fc.Mode))
+	}
+	mode := session.Mode(rawMode)
 	if mode != session.ModeFrontier && mode != session.ModeGuided {
 		mode = session.ModeGuided
 	}
 
 	effort := strings.ToLower(strings.TrimSpace(os.Getenv("BITMASK_EFFORT")))
+	if effort == "" {
+		effort = strings.ToLower(strings.TrimSpace(fc.Effort))
+	}
 	if _, err := ValidateEffort(effort); err != nil {
 		effort = DefaultEffort
 	}
@@ -78,17 +115,25 @@ func LoadFromEnv() Config {
 		sessionsDir = session.DefaultSessionsDir()
 	}
 
+	rolling := fc.UseRollingCacheControl
+	if strings.TrimSpace(os.Getenv("BITMASK_ROLLING_CACHE")) != "" {
+		rolling = envBool("BITMASK_ROLLING_CACHE")
+	}
+
 	return Config{
+		ConfigPath:             configPath,
+		ConfigExists:           exists,
 		Provider:               prov,
-		BaseURL:                strings.TrimSpace(os.Getenv("BITMASK_BASE_URL")),
-		APIKey:                 strings.TrimSpace(os.Getenv("BITMASK_API_KEY")),
+		BaseURL:                baseURL,
+		APIKey:                 apiKey,
+		APIKeyEnv:              apiKeyEnv,
 		Model:                  model,
 		Mode:                   mode,
 		Effort:                 effort,
 		SessionsDir:            sessionsDir,
 		WorkDir:                wd,
-		UseRollingCacheControl: envBool("BITMASK_ROLLING_CACHE"),
-	}
+		UseRollingCacheControl: rolling,
+	}, loadErr
 }
 
 // DefaultModel returns the default model ID for providerName.
