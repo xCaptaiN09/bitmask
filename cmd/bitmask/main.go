@@ -26,6 +26,7 @@ import (
 	"github.com/xCaptaiN09/bitmask/internal/sandbox"
 	"github.com/xCaptaiN09/bitmask/internal/session"
 	"github.com/xCaptaiN09/bitmask/internal/tui"
+	"github.com/xCaptaiN09/bitmask/internal/update"
 )
 
 func main() {
@@ -58,6 +59,8 @@ func run(args []string) error {
 			return cmdLogout(args[1:])
 		case "auth":
 			return cmdAuthStatus()
+		case "update":
+			return cmdUpdate()
 		case "version", "--version", "-v":
 			fmt.Println("bitmask " + version)
 			return nil
@@ -351,11 +354,13 @@ func runInteractiveSetup(cfgPath string) (cancelled bool, err error) {
 			NoKey:        p.NoKey,
 			NeedsURL:     p.NeedsURL,
 			AskRolling:   p.AskRolling,
+			OAuth:        p.OAuth,
+			Group:        p.Group,
 			Models:       p.Models,
 			DefaultModel: p.DefaultModel,
 		}
 	}
-	_, cancelled, err = tui.RunSetup(tui.SetupConfig{
+	res, cancelled, err := tui.RunSetup(tui.SetupConfig{
 		ConfigPath: cfgPath,
 		Presets:    presets,
 		Save: func(res tui.SetupResult) error {
@@ -368,10 +373,29 @@ func runInteractiveSetup(cfgPath string) (cancelled bool, err error) {
 				Mode:                   res.Mode,
 				Effort:                 res.Effort,
 				UseRollingCacheControl: res.UseRollingCacheControl,
+				Accent:                 res.Accent,
 			})
 		},
 	})
-	return cancelled, err
+	if err != nil || cancelled {
+		return cancelled, err
+	}
+	if res.NeedsLogin {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		switch res.Provider {
+		case "codex":
+			_, err = bitmaskauth.LoginCodex(ctx, true)
+		case "antigravity":
+			_, err = bitmaskauth.LoginAntigravity(ctx, true)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "login failed: %v\nrun: bitmask login %s\n", err, res.Provider)
+			return false, nil // config saved; user can retry login later
+		}
+		fmt.Println("Login complete.")
+	}
+	return false, nil
 }
 
 func cmdSetup(args []string) error {
@@ -454,6 +478,22 @@ func cmdAuthStatus() error {
 		}
 		fmt.Printf("%-12s %s  %s\n", name, state, who)
 	}
+	return nil
+}
+
+func cmdUpdate() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Println("checking for updates...")
+	tag, err := update.Self(ctx, version)
+	if err != nil {
+		return err
+	}
+	if strings.TrimPrefix(tag, "v") == strings.TrimPrefix(version, "v") {
+		fmt.Println("already up to date (" + version + ")")
+		return nil
+	}
+	fmt.Println("updated to " + tag + " — restart bitmask")
 	return nil
 }
 
@@ -567,6 +607,7 @@ func runTUI(cfg config.Config, cont bool, resumeID string) error {
 		DefaultMode:  cfg.Mode,
 		DefaultModel: cfg.Model,
 		RepoPath:     cfg.WorkDir,
+		Accent:       cfg.Accent,
 	})
 	finalModel, runErr := tea.NewProgram(m).Run()
 

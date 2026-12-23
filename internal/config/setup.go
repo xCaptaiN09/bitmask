@@ -88,6 +88,9 @@ func RunSetup(opts SetupOptions) (FileConfig, error) {
 	_, _ = fmt.Fprintln(out, "  1) Anthropic (API / compatible relay)")
 	_, _ = fmt.Fprintln(out, "  2) OpenAI (API / compatible relay)")
 	_, _ = fmt.Fprintln(out, "  3) Local / Ollama (OpenAI-compatible, no key)")
+	_, _ = fmt.Fprintln(out, "  4) Gemini (Google AI Studio API key)")
+	_, _ = fmt.Fprintln(out, "  5) ChatGPT / Codex subscription (browser login)")
+	_, _ = fmt.Fprintln(out, "  6) Google Antigravity subscription (browser login)")
 
 	choice, err := readLine("Choice", "1")
 	if err != nil {
@@ -95,6 +98,7 @@ func RunSetup(opts SetupOptions) (FileConfig, error) {
 	}
 
 	var fc FileConfig
+	oauthLogin := ""
 	switch strings.ToLower(choice) {
 	case "1", "anthropic":
 		fc.Provider = "anthropic"
@@ -132,6 +136,20 @@ func RunSetup(opts SetupOptions) (FileConfig, error) {
 			return FileConfig{}, err
 		}
 		fc.BaseURL = baseURL
+
+	case "4", "gemini":
+		fc.Provider = "gemini"
+		if err := configureAuth(&fc, "GEMINI_API_KEY", out, readLine, readSecret); err != nil {
+			return FileConfig{}, err
+		}
+
+	case "5", "codex", "chatgpt":
+		fc.Provider = "codex"
+		oauthLogin = "codex"
+
+	case "6", "antigravity", "google":
+		fc.Provider = "antigravity"
+		oauthLogin = "antigravity"
 
 	default:
 		return FileConfig{}, fmt.Errorf("invalid provider choice %q", choice)
@@ -184,6 +202,9 @@ func RunSetup(opts SetupOptions) (FileConfig, error) {
 	}
 	_, _ = fmt.Fprintf(out, "\nsaved %s (provider=%s model=%s mode=%s effort=%s auth=%s)\n",
 		cfgPath, fc.Provider, fc.Model, fc.Mode, fc.Effort, authDesc)
+	if oauthLogin != "" {
+		_, _ = fmt.Fprintf(out, "next: bitmask login %s   (opens a browser to sign in)\n", oauthLogin)
+	}
 	return fc, nil
 }
 

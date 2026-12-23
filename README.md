@@ -1,72 +1,134 @@
-# bitmask
+# ◧ bitmask
 
-Token-optimized coding agent CLI in pure Go (`CGO_ENABLED=0`) enforcing prompt-cache economics, byte-deterministic serialization, and an append-only event log.
+**The cache-first coding agent.** Pure Go, one static binary, your keys and your machine.
+
+bitmask competes on the metrics that actually matter: **cost-to-green**, **turns-to-green**, and **wasted-token ratio** — measured by a built-in record/replay eval harness, not vibes. Every session is an append-only, hash-chained event log; every API request is a byte-exact pure projection of that log, so prompt caches stay warm and replays stay deterministic.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/xCaptaiN09/bitmask/main/install.sh | sh
+bitmask
+```
+
+First run opens a friendly setup wizard: pick a provider, paste a key or sign in with your subscription, choose a model, done.
+
+## Why bitmask
+
+| | bitmask | typical agent CLIs |
+|---|---|---|
+| Prompt prefix | byte-exact, hash-pinned, CI-enforced | best-effort |
+| Session log | append-only NDJSON, hash-chained, resumable | opaque |
+| Compaction | deterministic handoff (zero LLM cost) | lossy LLM summaries |
+| Tool output | context-scaled spill to temp dir + read dedup | full dump into context |
+| Undo | git shadow-ref checkpoints, `/undo` per turn | manual |
+| Shell safety | cached command-hash approval gate + Linux Landlock sandbox | y/n prompts |
+| Secrets | regex redaction before anything hits disk | logged verbatim |
+| Subagents | `invoke` scout (read-only, cheap model) / task | none or heavy |
+| Eval | 5 golden tasks, offline replay, cost/cache/waste gates | none |
+| Binary | ~14 MB static, `CGO_ENABLED=0`, no runtime deps | node/python runtimes |
+
+## Providers
+
+**Subscriptions (browser OAuth):**
+- **ChatGPT / Codex** — `bitmask login codex` (Plus/Pro plan, Responses API)
+- **Google Antigravity** — `bitmask login antigravity` (Gemini & Claude via your plan)
+
+**API keys:** Anthropic, OpenAI, Google Gemini (native, with thinking), DeepSeek, OpenRouter, Groq, Mistral, xAI, Together, Cerebras, Z.ai GLM, Moonshot Kimi, and any OpenAI/Anthropic-compatible relay.
+
+**Local:** Ollama, LM Studio — no key needed.
+
+```sh
+bitmask --provider gemini --model gemini-2.5-flash
+bitmask --provider codex
+bitmask --provider openai --base-url https://api.deepseek.com/v1 --model deepseek-chat
+```
+
+## Everyday use
+
+```sh
+bitmask                        # interactive TUI
+bitmask -p "fix the failing test in ./api"   # headless one-shot
+git diff | bitmask -p "review this diff"     # stdin prompt
+bitmask --continue             # resume latest session in this repo
+bitmask --resume <id>          # resume a specific session
+bitmask sessions               # list saved sessions
+bitmask update                 # self-update from GitHub releases
+```
+
+Inside the TUI:
+
+- `@path/to/file` attaches a file (or image) to your message
+- `!command` runs a shell command directly; output joins the conversation
+- `/undo` reverts the last turn's file changes (git shadow checkpoints, your branches untouched)
+- `/fork` branches the session from the current state
+- `/handoff` compacts via a deterministic state packet — zero LLM cost
+- `/cost` shows spend, cache-hit ratio, and the break-even ledger (cache savings vs keepalive spend)
+- `/sandbox workspace-write` confines bash writes to the repo (Linux Landlock)
+- `/init` generates an `AGENTS.md`; bitmask loads it (and `CLAUDE.md`) at session start
+- `/export` writes a markdown transcript
+- `/model`, `/effort`, `/mode`, `/resume`, `/approvals`, `/mcp`, `/setup`, `/help`
+
+The model can delegate via `invoke`: **scout** (read-only exploration on a cheap model) and **task** (autonomous subtask with its own session and rolled-up cost).
+
+## Headless & scripting
+
+```sh
+bitmask -p "add unit tests for parser.go" --output-format json        # one JSON result
+bitmask -p "..." --output-format stream-json                          # NDJSON event stream
+bitmask serve                                                         # JSON-RPC 2.0 engine on stdio
+```
+
+Exit code is non-zero on turn failure. `--yes` auto-approves bash for CI/eval.
+
+## MCP servers
+
+`~/.config/bitmask/mcp.json`:
+
+```json
+{ "servers": { "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/path"] } } }
+```
+
+Tools appear as `mcp__<server>__<tool>`, frozen into the session at start. `/mcp` lists them.
+
+## Configuration
+
+`~/.config/bitmask/config.json` (0600). Env overrides: `BITMASK_PROVIDER`, `BITMASK_MODEL`, `BITMASK_API_KEY`, `BITMASK_BASE_URL`, `BITMASK_MODE`, `BITMASK_EFFORT`, `BITMASK_SANDBOX`, `BITMASK_CHECKPOINTS`, `BITMASK_REDACT`, plus per-provider key vars (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, ...).
+
+Notable options: `checkpoints` (default true), `sandbox` (`off`/`workspace-write`/`read-only`), `redact` (default true), `verify_command` (completion gate — runs before the agent may report done), `diagnostics` (`auto` syntax checks after edits), `keepalive` (cache warming), `accent` (TUI color).
+
+## Eval harness
+
+```sh
+bitmask eval                          # offline replay of 5 golden tasks
+bitmask eval --mode live --record     # record cassettes against a real provider
+bitmask eval --max-cost 0.05 --min-cache-hit 0.5 --max-wasted-ratio 0.15
+```
+
+Reports cost-to-green, turns-to-green, cache-hit %, wasted-token ratio, and enforces byte-exact prefix invariants on every task log.
+
+## Build from source
+
+```sh
+CGO_ENABLED=0 go build -o bitmask ./cmd/bitmask
+CGO_ENABLED=0 go test ./... && CGO_ENABLED=0 go vet ./...
+```
+
+Go 1.24+. Only dependencies: Charm v2 TUI libraries. Linux Landlock sandbox degrades gracefully to the approval gate on other platforms.
+
+## Architecture
 
 Canonical spec: [docs/master_cli_spec.md](docs/master_cli_spec.md). Hard invariants: [AGENTS.md](AGENTS.md).
 
-## Build & Test
+- `internal/session` — hash-chained NDJSON event log, pure `Render(log)` projection, prefix CI
+- `internal/provider` — Anthropic / OpenAI-compat / native Gemini / Codex Responses / Antigravity adapters, capability tables, SSE
+- `internal/tools` — frozen toolsets per mode, spill, residency dedup, approval gate, Landlock
+- `internal/engine` — turn loop, handoff, checkpoints, breaker, gate, subagents, MCP
+- `internal/tui` — Bubble Tea v2, protocol-only boundary
+- `internal/eval` — record/replay golden tasks
 
-```sh
-CGO_ENABLED=0 go build ./cmd/bitmask
-CGO_ENABLED=0 go test -v ./... && CGO_ENABLED=0 go vet ./...
-```
+## Credits
 
-## Subcommands & Flags
+bitmask stands on open source. OAuth flow constants and API contracts were studied from [openai/codex](https://github.com/openai/codex) (Apache-2.0) and [NoeFabris/opencode-antigravity-auth](https://github.com/NoeFabris/opencode-antigravity-auth) (MIT); TUI built with [Charm v2](https://charm.land) (MIT). See [CREDITS.md](CREDITS.md).
 
-```sh
-bitmask                       # interactive TUI (runs first-run setup if unconfigured)
-bitmask setup                 # configure provider, endpoint, key, model, mode, effort
-bitmask --continue            # resume latest session in current repo
-bitmask --resume <id>         # resume specific session by ID
-bitmask sessions [--all]      # list saved sessions (current repo by default)
-bitmask run [--yes] <prompt>  # headless single-shot client over JSON-RPC pipe
-bitmask serve                 # headless NDJSON JSON-RPC 2.0 engine on stdio
-bitmask eval [flags]          # golden-task record/replay harness
-```
+## License
 
-Common flags:
-- `--provider anthropic|openai`
-- `--base-url <url>`
-- `--model <id>`
-- `--mode frontier|guided` (thread-locked: `frontier` = `bash` + `invoke`; `guided` = `bash`, `read`, `edit`, `write` + `invoke`)
-- `--effort low|medium|high|max` (default `medium`, session-scoped)
-- `--sessions-dir <dir>` (default `$XDG_DATA_HOME/bitmask/sessions/` or `~/.local/share/bitmask/sessions/`)
-- `--workdir <dir>`
-- `--yes` (auto-approve `bash` commands for headless/eval)
-- `--rolling-cache` (use rolling last-block Anthropic `cache_control` fallback)
-
-Eval flags:
-- `--tasks testdata/eval`
-- `--mode replay|live` (default `replay`, offline, zero network)
-- `--record` (overwrite `cassette.ndjson` in `live` mode)
-- `--json`
-- `--max-cost <usd>` / `--min-cache-hit <0..1>` / `--max-wasted-ratio <0..1>`
-
-## Environment Variables
-
-- `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `BITMASK_API_KEY`
-- `BITMASK_PROVIDER`, `BITMASK_BASE_URL`, `BITMASK_MODEL`, `BITMASK_MODE`, `BITMASK_EFFORT`
-- `BITMASK_SESSIONS_DIR`, `BITMASK_ROLLING_CACHE`
-
-## TUI Slash Commands
-
-- `/effort <low|medium|high|max>` — session-scoped; confirms before non-cache-safe mid-thread changes
-- `/model <id>` — fresh log pre-turn-1; recommends `/handoff` or confirms cold re-bill mid-thread
-- `/mode <frontier|guided>` — pre-turn-1 only
-- `/handoff [model]` — deterministic state packet + linked child session (`handoff.marker` on old log)
-- `/new` — start a fresh session log
-- `/resume [id]` — interactive picker or direct load (verifies hash chain and re-seeds read residency)
-- `/cost` — token, cache-hit %, reconciliation ratio, and USD totals
-- `/approvals [list|clear]` — inspect or clear cached `bash` approvals
-- `/clear` — clears viewport only (never mutates session log)
-- `/quit` — exit cleanly (`Ctrl+C` cancels active turn, or exits when idle)
-
-Approval prompt keys: `y` approve once, `a` approve & cache, `n` deny.
-Input keys: `enter` submits, `shift+enter` / `alt+enter` inserts newline.
-
-## Running Eval
-
-```sh
-./bitmask eval
-./bitmask eval --json --min-cache-hit 0.5 --max-wasted-ratio 0.5
-```
+MIT

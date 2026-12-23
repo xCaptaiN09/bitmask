@@ -52,8 +52,12 @@ type styles struct {
 	textarea     textarea.Styles
 }
 
-func newStyles(isDark bool) styles {
+func newStyles(isDark bool, accent ...string) styles {
 	ld := lipgloss.LightDark(isDark)
+	accentHex := ""
+	if len(accent) > 0 {
+		accentHex = accent[0]
+	}
 
 	fg := ld(lipgloss.Color("#1f2335"), lipgloss.Color("#e8eaf6"))
 	strong := ld(lipgloss.Color("#0f172a"), lipgloss.Color("#ffffff"))
@@ -87,7 +91,7 @@ func newStyles(isDark bool) styles {
 	taStyles.Blurred.Prompt = lipgloss.NewStyle().Foreground(muted)
 	taStyles.Blurred.Text = lipgloss.NewStyle().Foreground(silver)
 
-	fullLogo, miniBrand := buildLogo(isDark)
+	fullLogo, miniBrand := buildLogo(isDark, accentHex)
 
 	return styles{
 		logo:         fullLogo,

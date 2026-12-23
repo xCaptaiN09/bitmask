@@ -51,6 +51,7 @@ type Config struct {
 	DefaultMode  session.Mode
 	DefaultModel string
 	RepoPath     string
+	Accent       string
 }
 
 type entryKind int
@@ -142,6 +143,7 @@ type Model struct {
 	width  int
 	height int
 	styles styles
+	accent string
 
 	viewport viewport.Model
 	input    textarea.Model
@@ -167,7 +169,7 @@ type Model struct {
 
 // New constructs a TUI Model wired exclusively to cfg.Client.
 func New(cfg Config) Model {
-	st := newStyles(true)
+	st := newStyles(true, accentHexFor(cfg.Accent))
 
 	vp := viewport.New(viewport.WithWidth(80), viewport.WithHeight(18))
 	vp.MouseWheelEnabled = true
@@ -191,11 +193,25 @@ func New(cfg Config) Model {
 		width:        80,
 		height:       24,
 		styles:       st,
+		accent:       accentHexFor(cfg.Accent),
 		viewport:     vp,
 		input:        ta,
 		snap:         cfg.InitialSnap,
 		histIdx:      -1,
 	}
+}
+
+// accentHexFor maps a named accent to its dark-theme hex ("" = default violet).
+func accentHexFor(name string) string {
+	for _, ac := range accentChoices {
+		if ac.id == name {
+			if name == "violet" {
+				return ""
+			}
+			return ac.hex
+		}
+	}
+	return ""
 }
 
 // Init requests terminal background color detection and starts listening to engine notifications.
@@ -230,7 +246,7 @@ func waitProtoCmd(ch <-chan protocol.Message) tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
-		m.styles = newStyles(msg.IsDark())
+		m.styles = newStyles(msg.IsDark(), m.accent)
 		m.input.SetStyles(m.styles.textarea)
 		m.refreshViewport(false)
 		return m, nil

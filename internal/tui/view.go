@@ -33,7 +33,7 @@ func (m Model) View() tea.View {
 	v := tea.NewView(strings.Join(parts, "\n"))
 	v.AltScreen = true
 	v.MouseMode = tea.MouseModeCellMotion
-	v.WindowTitle = "8itmask"
+	v.WindowTitle = "bitmask"
 	return v
 }
 
@@ -232,7 +232,7 @@ func (m Model) renderWelcome() string {
 		lines = append(lines, m.styles.miniBrand)
 	}
 	lines = append(lines,
-		m.styles.tagline.Render("token-optimized coding agent  ·  cache-first  ·  pure go"),
+		m.styles.tagline.Render("the cache-first coding agent  ·  pure go  ·  your keys, your machine"),
 		"",
 		m.styles.systemNote.Width(wrapW).Render(fmt.Sprintf("model %s  ·  effort %s  ·  mode %s  ·  session %s", s.Model, s.Effort, s.Mode, shortID(s.SessionID))),
 	)
@@ -241,7 +241,8 @@ func (m Model) renderWelcome() string {
 	}
 	lines = append(lines,
 		"",
-		m.styles.systemNote.Width(wrapW).Render("enter send · shift+enter newline · tab complete · ↑/↓ history · ctrl+c cancel/quit · /help"),
+		m.styles.hintCmd.Width(wrapW).Render("/help commands · @file attach · !shell run · /undo revert · /cost spend"),
+		m.styles.systemNote.Width(wrapW).Render("enter send · shift+enter newline · tab complete · ↑/↓ history · ctrl+c cancel/quit"),
 	)
 	return strings.Join(lines, "\n")
 }

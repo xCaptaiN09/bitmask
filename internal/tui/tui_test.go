@@ -466,15 +466,19 @@ func TestSetupWizardGeminiPresetAndLogo(t *testing.T) {
 	m = next.(setupModel)
 	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // medium
 	m = next.(setupModel)
-	if !m.done || saved.Provider != "openai" || saved.BaseURL != "https://generativelanguage.googleapis.com/v1beta/openai/" || saved.APIKey != "gem-secret-key" || saved.Model != "gemini-2.5-flash" || saved.Mode != "guided" || saved.Effort != "medium" {
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // accent: violet
+	m = next.(setupModel)
+	if !m.done || saved.Provider != "openai" || saved.BaseURL != "https://generativelanguage.googleapis.com/v1beta/openai/" || saved.APIKey != "gem-secret-key" || saved.Model != "gemini-2.5-flash" || saved.Mode != "guided" || saved.Effort != "medium" || saved.Accent != "violet" {
 		t.Fatalf("unexpected saved setup result: done=%v saved=%+v", m.done, saved)
 	}
 
-	// Verify logo rows stay uniformly 50 columns wide.
-	for i, row := range logoRows {
-		if len([]rune(row)) != 50 {
-			t.Fatalf("logo row %d width=%d, want 50", i, len([]rune(row)))
-		}
+	// Wordmark stays clean and compact (no ASCII art).
+	full, mini := buildLogo(true, "")
+	if !strings.Contains(full, "bitmask") || strings.Contains(full, "█") {
+		t.Fatalf("logo must be a clean wordmark: %q", full)
+	}
+	if !strings.Contains(mini, "bitmask") {
+		t.Fatalf("mini brand missing wordmark: %q", mini)
 	}
 }
 

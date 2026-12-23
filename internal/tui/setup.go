@@ -22,6 +22,8 @@ type SetupPreset struct {
 	NoKey        bool
 	NeedsURL     bool
 	AskRolling   bool
+	OAuth        bool
+	Group        string
 	Models       []string
 	DefaultModel string
 }
@@ -36,6 +38,8 @@ type SetupResult struct {
 	Mode                   string
 	Effort                 string
 	UseRollingCacheControl bool
+	Accent                 string
+	NeedsLogin             bool // run browser OAuth after the wizard exits
 }
 
 // SetupConfig configures the Bubble Tea v2 interactive setup wizard.
@@ -57,6 +61,7 @@ const (
 	stepMode
 	stepEffort
 	stepRolling // custom anthropic only
+	stepAccent
 )
 
 type setupModel struct {
@@ -95,6 +100,18 @@ var effortChoices = []struct {
 	{"medium", "medium", "DEFAULT", "balanced speed, cost, and accuracy"},
 	{"high", "high", "DEEP", "harder debugging and refactors"},
 	{"max", "max", "HEAVY", "maximum reasoning (highest cost)"},
+}
+
+var accentChoices = []struct {
+	id   string
+	name string
+	hex  string
+}{
+	{"violet", "violet (default)", "#a78bfa"},
+	{"cyan", "cyan", "#38bdf8"},
+	{"emerald", "emerald", "#34d399"},
+	{"amber", "amber", "#fbbf24"},
+	{"rose", "rose", "#fb7185"},
 }
 
 // RunSetup launches the interactive Bubble Tea v2 onboarding wizard.
@@ -186,6 +203,8 @@ func (m setupModel) currentChoicesCount() int {
 		return len(effortChoices)
 	case stepRolling:
 		return 2
+	case stepAccent:
+		return len(accentChoices)
 	default:
 		return 0
 	}
@@ -227,7 +246,11 @@ func (m setupModel) acceptChoice() (tea.Model, tea.Cmd) {
 			m.cursor = 0
 			return m, nil
 		}
-		if p.ID == "ollama" {
+		if p.OAuth {
+			m.res.NeedsLogin = true
+			return m.enterModelStep()
+		}
+		if p.ID == "ollama" || p.ID == "lmstudio" {
 			return m.enterBaseURL(p.BaseURL)
 		}
 		if p.NoKey {
@@ -272,10 +295,18 @@ func (m setupModel) acceptChoice() (tea.Model, tea.Cmd) {
 			m.cursor = 0 // default No
 			return m, nil
 		}
-		return m.finish()
+		m.step = stepAccent
+		m.cursor = 0
+		return m, nil
 
 	case stepRolling:
 		m.res.UseRollingCacheControl = m.cursor == 1
+		m.step = stepAccent
+		m.cursor = 0
+		return m, nil
+
+	case stepAccent:
+		m.res.Accent = accentChoices[m.cursor].id
 		return m.finish()
 	}
 	return m, nil
@@ -378,7 +409,10 @@ func (m setupModel) goBack() setupModel {
 			m.cursor = 0
 		}
 	case stepModel:
-		if m.preset.NoKey {
+		if m.preset.OAuth {
+			m.step = stepProvider
+			m.cursor = 0
+		} else if m.preset.NoKey {
 			m.step = stepBaseURL
 		} else {
 			m.step = stepAPIKey
@@ -400,6 +434,14 @@ func (m setupModel) goBack() setupModel {
 	case stepRolling:
 		m.step = stepEffort
 		m.cursor = 1
+	case stepAccent:
+		if m.preset.AskRolling && m.res.Provider == "anthropic" {
+			m.step = stepRolling
+			m.cursor = 0
+		} else {
+			m.step = stepEffort
+			m.cursor = 1
+		}
 	}
 	return m
 }
@@ -449,12 +491,20 @@ func (m setupModel) View() tea.View {
 	case stepProvider:
 		lines = append(lines, m.styles.cardTitle.Render("Choose a provider"))
 		lines = append(lines, "")
+		lastGroup := ""
 		for i, p := range m.cfg.Presets {
+			if p.Group != "" && p.Group != lastGroup {
+				lastGroup = p.Group
+				label := map[string]string{"subscription": "Subscriptions — sign in with your plan", "api": "API keys", "local": "Local — no key needed"}[p.Group]
+				if label != "" {
+					lines = append(lines, m.styles.systemNote.Render("  "+label))
+				}
+			}
 			tag := ""
 			if p.Tag != "" {
 				tag = "  " + m.styles.pickerTag.Render(p.Tag)
 			}
-			row := fmt.Sprintf("%-12s%s  %s", p.Name, tag, m.styles.systemNote.Render(p.Description))
+			row := fmt.Sprintf("%-18s%s  %s", p.Name, tag, m.styles.systemNote.Render(p.Description))
 			lines = append(lines, m.renderOption(i, row))
 		}
 
@@ -515,6 +565,17 @@ func (m setupModel) View() tea.View {
 		lines = append(lines, "")
 		lines = append(lines, m.renderOption(0, "Automatic top-level (recommended)"))
 		lines = append(lines, m.renderOption(1, "Rolling last-block fallback"))
+
+	case stepAccent:
+		lines = append(lines, m.styles.cardTitle.Render("Accent color"))
+		lines = append(lines, "")
+		for i, ac := range accentChoices {
+			swatch := lipgloss.NewStyle().Foreground(lipgloss.Color(ac.hex)).Bold(true).Render("◧")
+			lines = append(lines, m.renderOption(i, swatch+"  "+ac.name))
+		}
+		if m.res.NeedsLogin {
+			lines = append(lines, "", m.styles.systemNote.Render("After setup, a browser window opens to sign in to "+m.preset.Name+"."))
+		}
 	}
 
 	if m.errMsg != "" {
@@ -530,7 +591,7 @@ func (m setupModel) View() tea.View {
 	pad := lipgloss.NewStyle().Padding(0, 2).Render(strings.Join(lines, "\n"))
 	v := tea.NewView(pad)
 	v.AltScreen = true
-	v.WindowTitle = "8itmask setup"
+	v.WindowTitle = "bitmask setup"
 	return v
 }
 

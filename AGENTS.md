@@ -1,6 +1,6 @@
 # bitmask — Hard Invariants
 
-Canonical spec: `docs/master_cli_spec.md` (v1 MVP scope only; no Tier 2/3 features without approval).
+Canonical spec: `docs/master_cli_spec.md`. Scope: v1 MVP + approved Tier 1/2 expansion (agent context, checkpoints, sandbox, redaction, providers/OAuth, efficiency engine, subagents, MCP, fork) + product polish. Tier 3 experiments (sidecar, best-of-N, bandit router, extension host) remain unapproved.
 
 ## Build & Serialization
 - Pure Go, `CGO_ENABLED=0`, single static binary.
