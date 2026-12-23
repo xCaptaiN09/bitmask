@@ -28,6 +28,8 @@ type fakeClient struct {
 	sessions      []session.SessionMeta
 	shellCmds     []string
 	exportPath    string
+	undoCalls     int
+	sandboxMode   string
 }
 
 func (f *fakeClient) StartSession(context.Context, protocol.SessionStartParams) (protocol.SessionSnapshot, error) {
@@ -104,6 +106,17 @@ func (f *fakeClient) InitAgentsDoc(context.Context) (protocol.InitDocResult, err
 func (f *fakeClient) ExportSession(_ context.Context, path string) (protocol.ExportResult, error) {
 	f.exportPath = path
 	return protocol.ExportResult{Path: "/repo/out.md", Bytes: 100}, nil
+}
+func (f *fakeClient) ListCheckpoints(context.Context) (protocol.CheckpointListResult, error) {
+	return protocol.CheckpointListResult{Enabled: true, Checkpoints: []protocol.CheckpointEntry{{Ref: "refs/bitmask/s/0001", Label: "turn 1", Created: "2026-12-23 06:00:00"}}}, nil
+}
+func (f *fakeClient) Undo(context.Context) (protocol.UndoResult, error) {
+	f.undoCalls++
+	return protocol.UndoResult{Restored: "turn 1", Remaining: 0}, nil
+}
+func (f *fakeClient) SetSandbox(_ context.Context, mode string) (protocol.SandboxSetResult, error) {
+	f.sandboxMode = mode
+	return protocol.SandboxSetResult{Mode: mode, Available: true}, nil
 }
 func (f *fakeClient) Shutdown(context.Context) error {
 	f.shutdown++

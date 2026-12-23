@@ -217,6 +217,31 @@ func (s *Server) dispatch(ctx context.Context, msg protocol.Message) (protocol.M
 		}
 		return okResp(res), false
 
+	case protocol.MethodCheckpointList:
+		res, err := s.engine.ListCheckpoints()
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
+	case protocol.MethodCheckpointUndo:
+		res, err := s.engine.Undo()
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
+	case protocol.MethodSandboxSet:
+		var p protocol.SandboxSetParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		res, err := s.engine.SetSandbox(p.Mode)
+		if err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		return okResp(res), false
+
 	case protocol.MethodShutdown:
 		s.engine.CancelTurn()
 		return okResp(protocol.AckResult{OK: true}), true

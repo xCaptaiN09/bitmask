@@ -243,6 +243,24 @@ func (c *Client) ExportSession(ctx context.Context, path string) (protocol.Expor
 	return out, err
 }
 
+func (c *Client) ListCheckpoints(ctx context.Context) (protocol.CheckpointListResult, error) {
+	var out protocol.CheckpointListResult
+	err := c.Call(ctx, protocol.MethodCheckpointList, nil, &out)
+	return out, err
+}
+
+func (c *Client) Undo(ctx context.Context) (protocol.UndoResult, error) {
+	var out protocol.UndoResult
+	err := c.Call(ctx, protocol.MethodCheckpointUndo, nil, &out)
+	return out, err
+}
+
+func (c *Client) SetSandbox(ctx context.Context, mode string) (protocol.SandboxSetResult, error) {
+	var out protocol.SandboxSetResult
+	err := c.Call(ctx, protocol.MethodSandboxSet, protocol.SandboxSetParams{Mode: mode}, &out)
+	return out, err
+}
+
 func (c *Client) Shutdown(ctx context.Context) error {
 	return c.Call(ctx, protocol.MethodShutdown, nil, nil)
 }

@@ -35,6 +35,9 @@ type Client interface {
 	RunShell(ctx context.Context, command string) (protocol.ShellRunResult, error)
 	InitAgentsDoc(ctx context.Context) (protocol.InitDocResult, error)
 	ExportSession(ctx context.Context, path string) (protocol.ExportResult, error)
+	ListCheckpoints(ctx context.Context) (protocol.CheckpointListResult, error)
+	Undo(ctx context.Context) (protocol.UndoResult, error)
+	SetSandbox(ctx context.Context, mode string) (protocol.SandboxSetResult, error)
 	Shutdown(ctx context.Context) error
 }
 
@@ -104,6 +107,9 @@ var slashCommands = []slashSpec{
 	{name: "/approvals", hint: "[list|clear]", arg: true},
 	{name: "/init", hint: "create AGENTS.md"},
 	{name: "/export", hint: "[path] markdown transcript", arg: true},
+	{name: "/undo", hint: "revert last turn's file changes"},
+	{name: "/checkpoints", hint: "list worktree snapshots"},
+	{name: "/sandbox", hint: "<off|workspace-write|read-only>", arg: true},
 	{name: "/setup", hint: "provider & key wizard"},
 	{name: "/clear", hint: "clear viewport only"},
 	{name: "/help", hint: "list commands"},
@@ -494,7 +500,7 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 	case "/help":
 		m.entries = append(m.entries, transcriptEntry{
 			kind: entryNote,
-			text: "/effort <low|medium|high|max>  /model <id>  /mode <frontier|guided>  /handoff [model]  /new  /resume [id]  /cost  /approvals [list|clear]  /init  /export [path]  /setup  /clear  /quit\n! <command> runs a shell command directly · @path attaches a file or image",
+			text: "/effort <low|medium|high|max>  /model <id>  /mode <frontier|guided>  /handoff [model]  /new  /resume [id]  /cost  /approvals [list|clear]  /init  /export [path]  /undo  /checkpoints  /sandbox <mode>  /setup  /clear  /quit\n! <command> runs a shell command directly · @path attaches a file or image",
 		})
 		m.refreshViewport(true)
 		return m, nil
@@ -547,6 +553,17 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 		return m, m.costCmd()
 	case "/init":
 		return m, m.initDocCmd()
+	case "/undo":
+		return m, m.undoCmd()
+	case "/checkpoints":
+		return m, m.checkpointsCmd()
+	case "/sandbox":
+		if len(args) != 1 {
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /sandbox <off|workspace-write|read-only>"})
+			m.refreshViewport(true)
+			return m, nil
+		}
+		return m, m.sandboxCmd(args[0])
 	case "/export":
 		path := ""
 		if len(args) > 0 {
@@ -629,6 +646,13 @@ func (m *Model) handleNotification(msg protocol.Message) {
 		m.pendingApproval = &ar
 		m.resizeLayout()
 		m.refreshViewport(true)
+
+	case protocol.NotifyNote:
+		var n protocol.NoteNotification
+		if json.Unmarshal(msg.Params, &n) == nil && n.Text != "" {
+			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: n.Text})
+			m.refreshViewport(m.viewport.AtBottom())
+		}
 
 	case protocol.NotifyTurnDone:
 		var td protocol.TurnDoneNotification
@@ -955,6 +979,57 @@ func (m Model) shellCmd(command string) tea.Cmd {
 			out = "(no output)"
 		}
 		return actionResultMsg{note: out}
+	}
+}
+
+func (m Model) undoCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.Undo(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		return actionResultMsg{note: fmt.Sprintf("undone: %s (%d checkpoints left)", res.Restored, res.Remaining)}
+	}
+}
+
+func (m Model) checkpointsCmd() tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.ListCheckpoints(ctx)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		if !res.Enabled {
+			return actionResultMsg{note: "checkpoints disabled (not a git repo or turned off in config)"}
+		}
+		if len(res.Checkpoints) == 0 {
+			return actionResultMsg{note: "no checkpoints yet (captured before each turn)"}
+		}
+		var b strings.Builder
+		b.WriteString("checkpoints (newest last):")
+		for _, c := range res.Checkpoints {
+			fmt.Fprintf(&b, "\n  %s  %s", c.Created, c.Label)
+		}
+		return actionResultMsg{note: b.String()}
+	}
+}
+
+func (m Model) sandboxCmd(mode string) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		res, err := m.client.SetSandbox(ctx, mode)
+		if err != nil {
+			return actionResultMsg{err: err}
+		}
+		note := "sandbox: " + res.Mode
+		if res.Note != "" {
+			note += " — " + res.Note
+		}
+		return actionResultMsg{note: note}
 	}
 }
 

@@ -157,6 +157,7 @@ type Config struct {
 	Residency   *Residency
 	BashDefault time.Duration
 	BashMax     time.Duration
+	Sandbox     string // off | workspace-write | read-only (Linux Landlock)
 }
 
 // Registry executes the frozen toolset locked to a session's Mode.
@@ -170,6 +171,7 @@ type Registry struct {
 	residency   *Residency
 	bashDefault time.Duration
 	bashMax     time.Duration
+	sandbox     string
 }
 
 // NewRegistry creates a tool registry locked to cfg.Mode.
@@ -229,8 +231,15 @@ func NewRegistry(cfg Config) (*Registry, error) {
 		residency:   residency,
 		bashDefault: bashDefault,
 		bashMax:     bashMax,
+		sandbox:     cfg.Sandbox,
 	}, nil
 }
+
+// SetSandbox updates the bash sandbox mode (session-scoped, never mid-tool).
+func (r *Registry) SetSandbox(mode string) { r.sandbox = mode }
+
+// Sandbox returns the current bash sandbox mode.
+func (r *Registry) Sandbox() string { return r.sandbox }
 
 // Definitions returns a copy of the frozen tool definitions for this registry.
 func (r *Registry) Definitions() []session.ToolDef {

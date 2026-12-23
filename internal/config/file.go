@@ -20,6 +20,13 @@ type FileConfig struct {
 	Mode                   string `json:"mode,omitempty"`
 	Effort                 string `json:"effort,omitempty"`
 	UseRollingCacheControl bool   `json:"rolling_cache,omitempty"`
+	Checkpoints            *bool  `json:"checkpoints,omitempty"`
+	Sandbox                string `json:"sandbox,omitempty"`
+	Redact                 *bool  `json:"redact,omitempty"`
+	VerifyCommand          string `json:"verify_command,omitempty"`
+	Diagnostics            string `json:"diagnostics,omitempty"`
+	Keepalive              bool   `json:"keepalive,omitempty"`
+	Accent                 string `json:"accent,omitempty"`
 }
 
 // DefaultConfigPath returns $XDG_CONFIG_HOME/bitmask/config.json or ~/.config/bitmask/config.json.

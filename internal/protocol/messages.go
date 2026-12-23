@@ -36,6 +36,9 @@ const (
 	MethodShellRun        = "shell.run"
 	MethodAgentsInit      = "agents.init"
 	MethodSessionExport   = "session.export"
+	MethodCheckpointList  = "checkpoint.list"
+	MethodCheckpointUndo  = "checkpoint.undo"
+	MethodSandboxSet      = "sandbox.set"
 	MethodShutdown        = "shutdown"
 )
 
@@ -46,6 +49,7 @@ const (
 	NotifyStatus          = "event.status"
 	NotifyApprovalRequest = "event.approval_request"
 	NotifyTurnDone        = "event.turn_done"
+	NotifyNote            = "event.note"
 )
 
 // Message is a typed JSON-RPC 2.0 / NDJSON envelope with no map[string]any fields.
@@ -243,6 +247,43 @@ type ExportParams struct {
 type ExportResult struct {
 	Path  string `json:"path"`
 	Bytes int    `json:"bytes"`
+}
+
+// NoteNotification carries a non-fatal advisory to the client.
+type NoteNotification struct {
+	SessionID string `json:"session_id"`
+	Text      string `json:"text"`
+}
+
+// CheckpointEntry describes one worktree snapshot.
+type CheckpointEntry struct {
+	Ref     string `json:"ref"`
+	Label   string `json:"label"`
+	Created string `json:"created"`
+}
+
+// CheckpointListResult lists snapshots for the active session.
+type CheckpointListResult struct {
+	Enabled     bool              `json:"enabled"`
+	Checkpoints []CheckpointEntry `json:"checkpoints"`
+}
+
+// UndoResult reports the restored checkpoint label and remaining count.
+type UndoResult struct {
+	Restored  string `json:"restored"`
+	Remaining int    `json:"remaining"`
+}
+
+// SandboxSetParams selects a bash sandbox mode.
+type SandboxSetParams struct {
+	Mode string `json:"mode"`
+}
+
+// SandboxSetResult reports the applied sandbox mode and kernel support.
+type SandboxSetResult struct {
+	Mode      string `json:"mode"`
+	Available bool   `json:"available"`
+	Note      string `json:"note,omitempty"`
 }
 
 // StreamNotification forwards incremental provider stream events to clients.

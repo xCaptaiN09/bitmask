@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/xCaptaiN09/bitmask/internal/sandbox"
 	"github.com/xCaptaiN09/bitmask/internal/session"
 )
 
@@ -184,7 +186,26 @@ func (r *Registry) runBashCommand(ctx context.Context, command string, timeout t
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, "sh", "-c", command)
+	var cmd *exec.Cmd
+	sandboxNote := ""
+	if r.sandbox != "" && r.sandbox != sandbox.ModeOff {
+		if sandbox.Available() {
+			exe, err := os.Executable()
+			if err == nil {
+				cmd = exec.CommandContext(runCtx, exe, r.workDir, command)
+				cmd.Env = append(os.Environ(), sandbox.HelperEnv+"=1", "BITMASK_SANDBOX_MODE="+r.sandbox)
+			}
+		}
+		if cmd == nil {
+			if r.sandbox == sandbox.ModeReadOnly {
+				return errResult("read-only sandbox requires Linux Landlock; command denied", "")
+			}
+			sandboxNote = "[sandbox unavailable on this kernel; ran with confirmation gate only]\n"
+		}
+	}
+	if cmd == nil {
+		cmd = exec.CommandContext(runCtx, "sh", "-c", command)
+	}
 	cmd.Dir = r.workDir
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
@@ -204,7 +225,7 @@ func (r *Registry) runBashCommand(ctx context.Context, command string, timeout t
 	cmd.Stderr = &buf
 
 	runErr := cmd.Run()
-	output := buf.String()
+	output := sandboxNote + buf.String()
 
 	meta := &session.ToolResultMeta{}
 	isError := false

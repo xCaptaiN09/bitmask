@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/xCaptaiN09/bitmask/internal/checkpoint"
 	"github.com/xCaptaiN09/bitmask/internal/config"
 	"github.com/xCaptaiN09/bitmask/internal/contextdocs"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
@@ -67,6 +68,7 @@ type Engine struct {
 	effort      string
 	residency   *tools.Residency
 	registry    *tools.Registry
+	ckpt        *checkpoint.Manager
 	turnCancel  context.CancelFunc
 	turnActive  bool
 	turnWG      sync.WaitGroup
@@ -283,12 +285,13 @@ func (e *Engine) startSessionLocked(params protocol.SessionStartParams, parentID
 		SessionID: sessionID,
 		Approver:  e.approver,
 		Residency: residency,
+		Sandbox:   e.cfg.Sandbox,
 	})
 	if err != nil {
 		return protocol.SessionSnapshot{}, err
 	}
 
-	log, logPath, err := e.store.CreateSession(sessionID, session.WithClock(e.clock))
+	log, logPath, err := e.store.CreateSession(sessionID, e.logOpts()...)
 	if err != nil {
 		return protocol.SessionSnapshot{}, err
 	}
@@ -323,6 +326,7 @@ func (e *Engine) startSessionLocked(params protocol.SessionStartParams, parentID
 	e.effort = effort
 	e.residency = residency
 	e.registry = reg
+	e.ckpt = newCheckpointManager(e.cfg.Checkpoints, repoPath)
 
 	e.updateIndexLocked()
 	return e.snapshotLocked(), nil
@@ -337,7 +341,7 @@ func (e *Engine) ResumeSession(sessionID string) (protocol.SessionSnapshot, erro
 		return protocol.SessionSnapshot{}, errors.New("cannot resume session while a turn is active")
 	}
 
-	log, logPath, err := e.store.OpenSession(sessionID, session.WithClock(e.clock))
+	log, logPath, err := e.store.OpenSession(sessionID, e.logOpts()...)
 	if err != nil {
 		return protocol.SessionSnapshot{}, err
 	}
@@ -362,6 +366,7 @@ func (e *Engine) ResumeSession(sessionID string) (protocol.SessionSnapshot, erro
 		SessionID: st.SessionID,
 		Approver:  e.approver,
 		Residency: residency,
+		Sandbox:   e.cfg.Sandbox,
 	})
 	if err != nil {
 		_ = log.Close()
@@ -380,6 +385,7 @@ func (e *Engine) ResumeSession(sessionID string) (protocol.SessionSnapshot, erro
 	e.effort = e.cfg.Effort // strictly session-scoped default
 	e.residency = residency
 	e.registry = reg
+	e.ckpt = newCheckpointManager(e.cfg.Checkpoints, workDir)
 
 	e.updateIndexLocked()
 	return e.snapshotLocked(), nil
@@ -718,6 +724,8 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 	model := e.activeModel
 	effort := e.effort
 	e.mu.Unlock()
+
+	e.captureCheckpoint(text)
 
 	if _, err := log.Append(session.Event{
 		Type:        session.EventUserMessage,

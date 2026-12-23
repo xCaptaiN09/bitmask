@@ -26,6 +26,7 @@ func newDirectEngine(t *testing.T, repo string) (*engine.Engine, *session.Store)
 		SessionsDir: filepath.Join(t.TempDir(), "sessions"),
 		WorkDir:     repo,
 		AutoApprove: true,
+		Redact:      true,
 	}
 	store := session.NewStore(cfg.SessionsDir)
 	prov := &fakeProvider{name: "anthropic", fn: func(context.Context, int, provider.StreamRequest, func(provider.StreamEvent) error) (provider.StreamResult, error) {

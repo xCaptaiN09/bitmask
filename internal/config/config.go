@@ -37,6 +37,13 @@ type Config struct {
 	UseRollingCacheControl bool
 	EnablePromptCacheKey   *bool
 	EnableStreamOptions    *bool
+	Checkpoints            bool
+	Sandbox                string
+	Redact                 bool
+	VerifyCommand          string
+	Diagnostics            string
+	Keepalive              bool
+	Accent                 string
 }
 
 // LoadFromEnv loads config with precedence: env vars > config file > defaults.
@@ -129,6 +136,32 @@ func Load(configPath string) (Config, error) {
 		rolling = envBool("BITMASK_ROLLING_CACHE")
 	}
 
+	checkpoints := true
+	if fc.Checkpoints != nil {
+		checkpoints = *fc.Checkpoints
+	}
+	if v := strings.TrimSpace(os.Getenv("BITMASK_CHECKPOINTS")); v != "" {
+		checkpoints = envBool("BITMASK_CHECKPOINTS")
+	}
+	sandboxMode := strings.ToLower(strings.TrimSpace(fc.Sandbox))
+	if v := strings.TrimSpace(os.Getenv("BITMASK_SANDBOX")); v != "" {
+		sandboxMode = strings.ToLower(v)
+	}
+	if sandboxMode == "" {
+		sandboxMode = "off"
+	}
+	redactOn := true
+	if fc.Redact != nil {
+		redactOn = *fc.Redact
+	}
+	if v := strings.TrimSpace(os.Getenv("BITMASK_REDACT")); v != "" {
+		redactOn = envBool("BITMASK_REDACT")
+	}
+	diagnostics := strings.ToLower(strings.TrimSpace(fc.Diagnostics))
+	if diagnostics == "" {
+		diagnostics = "auto"
+	}
+
 	return Config{
 		ConfigPath:             configPath,
 		ConfigExists:           exists,
@@ -142,6 +175,13 @@ func Load(configPath string) (Config, error) {
 		SessionsDir:            sessionsDir,
 		WorkDir:                wd,
 		UseRollingCacheControl: rolling,
+		Checkpoints:            checkpoints,
+		Sandbox:                sandboxMode,
+		Redact:                 redactOn,
+		VerifyCommand:          strings.TrimSpace(fc.VerifyCommand),
+		Diagnostics:            diagnostics,
+		Keepalive:              fc.Keepalive,
+		Accent:                 strings.TrimSpace(fc.Accent),
 	}, loadErr
 }
 

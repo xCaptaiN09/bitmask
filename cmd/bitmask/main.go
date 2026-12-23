@@ -22,11 +22,13 @@ import (
 	"github.com/xCaptaiN09/bitmask/internal/engine"
 	"github.com/xCaptaiN09/bitmask/internal/eval"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
+	"github.com/xCaptaiN09/bitmask/internal/sandbox"
 	"github.com/xCaptaiN09/bitmask/internal/session"
 	"github.com/xCaptaiN09/bitmask/internal/tui"
 )
 
 func main() {
+	sandbox.MaybeRunHelper()
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "bitmask: %v\n", err)
 		os.Exit(1)
