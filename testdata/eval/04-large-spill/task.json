@@ -1,0 +1,9 @@
+{
+  "id": "04-large-spill",
+  "description": "Large file read triggers spill.go; offline replay succeeds without original temp spill file.",
+  "mode": "guided",
+  "provider": "anthropic",
+  "model": "claude-sonnet-5-5",
+  "prompt": "Read big.log, extract the TARGET= line into result.txt, and finish.",
+  "oracle_cmd": "test \"$(cat result.txt)\" = \"TARGET=4242\""
+}

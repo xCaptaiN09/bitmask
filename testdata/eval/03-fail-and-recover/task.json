@@ -1,0 +1,9 @@
+{
+  "id": "03-fail-and-recover",
+  "description": "Intentional failing edit turn followed by read and fix (verifies wasted-token ratio).",
+  "mode": "guided",
+  "provider": "anthropic",
+  "model": "claude-sonnet-5-5",
+  "prompt": "Fix Double in calc.go so go test ./... passes.",
+  "oracle_cmd": "go test ./..."
+}

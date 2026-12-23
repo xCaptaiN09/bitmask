@@ -18,6 +18,7 @@ import (
 
 	"github.com/xCaptaiN09/bitmask/internal/config"
 	"github.com/xCaptaiN09/bitmask/internal/engine"
+	"github.com/xCaptaiN09/bitmask/internal/eval"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
 	"github.com/xCaptaiN09/bitmask/internal/session"
 	"github.com/xCaptaiN09/bitmask/internal/tui"
@@ -39,6 +40,8 @@ func run(args []string) error {
 			return cmdRun(args[1:])
 		case "sessions":
 			return cmdSessions(args[1:])
+		case "eval":
+			return cmdEval(args[1:])
 		}
 	}
 	return cmdDefault(args)
@@ -155,6 +158,62 @@ func cmdSessions(args []string) error {
 			m.SessionID, m.Mode, m.Model, m.Turns, m.CostUSD, m.UpdatedAt, title)
 	}
 	return tw.Flush()
+}
+
+func cmdEval(args []string) error {
+	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
+	base := config.LoadFromEnv()
+	providerName := fs.String("provider", base.Provider, "provider (anthropic or openai)")
+	baseURL := fs.String("base-url", base.BaseURL, "provider API base URL override")
+	model := fs.String("model", base.Model, "model ID")
+	effort := fs.String("effort", base.Effort, "reasoning effort (low, medium, high, max)")
+	rolling := fs.Bool("rolling-cache", base.UseRollingCacheControl, "use rolling Anthropic cache_control fallback")
+	tasksDir := fs.String("tasks", "testdata/eval", "directory containing golden task folders")
+	evalMode := fs.String("mode", eval.ModeReplay, "eval mode (replay or live)")
+	record := fs.Bool("record", false, "write recorded cassette.ndjson in live mode")
+	asJSON := fs.Bool("json", false, "output report as JSON")
+	maxCost := fs.Float64("max-cost", 0, "fail if total cost USD exceeds limit (0 disables)")
+	minCacheHit := fs.Float64("min-cache-hit", -1, "fail if aggregate cache-hit ratio (0..1) is below limit (<0 disables)")
+	maxWasted := fs.Float64("max-wasted-ratio", -1, "fail if aggregate wasted-token ratio (0..1) exceeds limit (<0 disables)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	validEffort, err := config.ValidateEffort(*effort)
+	if err != nil {
+		return err
+	}
+	base.Provider = strings.ToLower(strings.TrimSpace(*providerName))
+	base.BaseURL = strings.TrimSpace(*baseURL)
+	base.Model = strings.TrimSpace(*model)
+	base.Effort = validEffort
+	base.UseRollingCacheControl = *rolling
+
+	report, err := eval.Run(context.Background(), eval.Config{
+		TasksDir:       *tasksDir,
+		Mode:           *evalMode,
+		Record:         *record,
+		BaseConfig:     base,
+		MaxCostUSD:     *maxCost,
+		MinCacheHit:    *minCacheHit,
+		MaxWastedRatio: *maxWasted,
+	})
+	if err != nil {
+		return err
+	}
+
+	if *asJSON {
+		raw, err := eval.FormatJSON(report)
+		if err != nil {
+			return err
+		}
+		_, _ = os.Stdout.Write(raw)
+	} else {
+		_, _ = os.Stdout.WriteString(eval.FormatTable(report))
+	}
+	if !report.OK {
+		return errors.New("eval gates failed")
+	}
+	return nil
 }
 
 func cmdRun(args []string) error {

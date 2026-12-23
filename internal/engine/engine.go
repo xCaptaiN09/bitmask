@@ -22,15 +22,20 @@ const (
 	maxStepsPerTurn  = 64
 )
 
+// ToolInterceptor optionally short-circuits a tool call (used by eval replay
+// for volatile recorded tool outputs). Return handled=true to skip live exec.
+type ToolInterceptor func(req tools.CallRequest) (res tools.CallResult, handled bool)
+
 // Options configures a headless Engine instance.
 type Options struct {
-	Config      config.Config
-	Store       *session.Store
-	Provider    provider.Provider
-	Approver    tools.Approver
-	Clock       func() time.Time
-	CacheTTL    time.Duration
-	Notify      func(method string, params any)
+	Config          config.Config
+	Store           *session.Store
+	Provider        provider.Provider
+	Approver        tools.Approver
+	ToolInterceptor ToolInterceptor
+	Clock           func() time.Time
+	CacheTTL        time.Duration
+	Notify          func(method string, params any)
 }
 
 // Engine coordinates session logs, rendering, provider streaming, tool execution,
@@ -45,6 +50,7 @@ type Engine struct {
 
 	approver       tools.Approver
 	cachedApprover *tools.CachedApprover
+	interceptTool  ToolInterceptor
 	approvalSeq    atomic.Int64
 
 	pendingMu        sync.Mutex
@@ -116,6 +122,7 @@ func New(opts Options) (*Engine, error) {
 		clock:            clock,
 		cacheTTL:         ttl,
 		notify:           opts.Notify,
+		interceptTool:    opts.ToolInterceptor,
 		effort:           cfg.Effort,
 		pendingApprovals: make(map[string]chan tools.ApprovalDecision),
 	}
@@ -803,12 +810,22 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 				e.mu.Unlock()
 				return "", true, nil
 			}
-			out := reg.Execute(ctx, tools.CallRequest{
+			callReq := tools.CallRequest{
 				ToolUseID:     tc.ID,
 				Name:          tc.Name,
 				Input:         tc.Input,
 				ContextTokens: ctxTokens,
-			})
+			}
+			var out tools.CallResult
+			if e.interceptTool != nil {
+				if intercepted, ok := e.interceptTool(callReq); ok {
+					out = intercepted
+				} else {
+					out = reg.Execute(ctx, callReq)
+				}
+			} else {
+				out = reg.Execute(ctx, callReq)
+			}
 			if _, err := log.Append(session.Event{
 				Type: session.EventToolResult,
 				ToolResult: &session.ToolResultPayload{

@@ -1,0 +1,9 @@
+{
+  "id": "01-single-bug",
+  "description": "Fix subtraction bug in Add (guided mode).",
+  "mode": "guided",
+  "provider": "anthropic",
+  "model": "claude-sonnet-5-5",
+  "prompt": "Fix Add in math.go so go test ./... passes.",
+  "oracle_cmd": "go test ./..."
+}

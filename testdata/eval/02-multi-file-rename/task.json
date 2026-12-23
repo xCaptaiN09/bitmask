@@ -1,0 +1,9 @@
+{
+  "id": "02-multi-file-rename",
+  "description": "Rename Greet to FormatGreeting across greet.go and caller main.go (guided mode).",
+  "mode": "guided",
+  "provider": "openai",
+  "model": "gpt-5.6",
+  "prompt": "Rename Greet to FormatGreeting in greet.go and update all callers so go test ./... passes.",
+  "oracle_cmd": "go test ./..."
+}

@@ -1,0 +1,9 @@
+{
+  "id": "05-frontier-mode",
+  "description": "Fix Fib(0) base case using frontier mode (bash + invoke frozen schema).",
+  "mode": "frontier",
+  "provider": "openai",
+  "model": "gpt-5.6",
+  "prompt": "Fix Fib(0) in fib.go using bash so go test ./... passes.",
+  "oracle_cmd": "go test ./..."
+}
