@@ -188,7 +188,7 @@ func TestEngineProtocolLoopApprovalResumeAndHandoff(t *testing.T) {
 	approvalSeen := false
 	td, results := waitTurnDone(t, notifs, func(ar protocol.ApprovalRequestNotification) {
 		approvalSeen = true
-		_ = client.RespondApproval(context.Background(), ar.RequestID, true)
+		_ = client.RespondApproval(context.Background(), ar.RequestID, true, true)
 	})
 	if td.Error != "" || td.Cancelled || !approvalSeen {
 		t.Fatalf("unexpected turn_done: %+v approvalSeen=%v", td, approvalSeen)

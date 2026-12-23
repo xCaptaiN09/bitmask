@@ -48,7 +48,7 @@ type Engine struct {
 	approvalSeq    atomic.Int64
 
 	pendingMu        sync.Mutex
-	pendingApprovals map[string]chan bool
+	pendingApprovals map[string]chan tools.ApprovalDecision
 
 	mu          sync.Mutex
 	log         *session.Log
@@ -117,7 +117,7 @@ func New(opts Options) (*Engine, error) {
 		cacheTTL:         ttl,
 		notify:           opts.Notify,
 		effort:           cfg.Effort,
-		pendingApprovals: make(map[string]chan bool),
+		pendingApprovals: make(map[string]chan tools.ApprovalDecision),
 	}
 
 	switch {
@@ -129,7 +129,7 @@ func New(opts Options) (*Engine, error) {
 	case cfg.AutoApprove:
 		e.approver = tools.AutoApprover{}
 	default:
-		ca := tools.NewCachedApprover(e.requestApproval)
+		ca := tools.NewDecisionApprover(e.requestApproval)
 		e.approver = ca
 		e.cachedApprover = ca
 	}
@@ -153,17 +153,17 @@ func (e *Engine) emit(method string, params any) {
 	}
 }
 
-func (e *Engine) requestApproval(ctx context.Context, command, cmdHash string) (bool, error) {
+func (e *Engine) requestApproval(ctx context.Context, command, cmdHash string) (tools.ApprovalDecision, error) {
 	e.mu.Lock()
 	sid := e.sessionID
 	hasNotifier := e.notify != nil
 	e.mu.Unlock()
 
 	if !hasNotifier {
-		return false, nil
+		return tools.ApprovalDecision{}, nil
 	}
 	reqID := fmt.Sprintf("apr-%d", e.approvalSeq.Add(1))
-	ch := make(chan bool, 1)
+	ch := make(chan tools.ApprovalDecision, 1)
 
 	e.pendingMu.Lock()
 	e.pendingApprovals[reqID] = ch
@@ -183,15 +183,15 @@ func (e *Engine) requestApproval(ctx context.Context, command, cmdHash string) (
 	})
 
 	select {
-	case approved := <-ch:
-		return approved, nil
+	case dec := <-ch:
+		return dec, nil
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return tools.ApprovalDecision{}, ctx.Err()
 	}
 }
 
 // RespondApproval resolves a pending bash approval prompt.
-func (e *Engine) RespondApproval(reqID string, approved bool) error {
+func (e *Engine) RespondApproval(reqID string, approved, cache bool) error {
 	e.pendingMu.Lock()
 	ch, ok := e.pendingApprovals[reqID]
 	if ok {
@@ -202,7 +202,7 @@ func (e *Engine) RespondApproval(reqID string, approved bool) error {
 		return fmt.Errorf("unknown or expired approval request %q", reqID)
 	}
 	select {
-	case ch <- approved:
+	case ch <- tools.ApprovalDecision{Approved: approved, Cache: cache}:
 	default:
 	}
 	return nil

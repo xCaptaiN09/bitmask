@@ -1,0 +1,325 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/xCaptaiN09/bitmask/internal/protocol"
+	"github.com/xCaptaiN09/bitmask/internal/session"
+)
+
+type fakeClient struct {
+	submitted     []string
+	cancelled     int
+	shutdown      int
+	approvalReqID string
+	approvalOK    bool
+	approvalCache bool
+	effortSet     string
+	effortConfirm bool
+	modelSet      string
+	modelConfirm  bool
+	handoffModel  string
+	resumedID     string
+	clearedAppr   int
+	sessions      []session.SessionMeta
+}
+
+func (f *fakeClient) StartSession(context.Context, protocol.SessionStartParams) (protocol.SessionSnapshot, error) {
+	return protocol.SessionSnapshot{SessionID: "20261223T060000Z-abcdef01", Mode: session.ModeGuided, Model: "claude-sonnet-5-5", Effort: "medium"}, nil
+}
+func (f *fakeClient) NewSession(context.Context, protocol.SessionStartParams) (protocol.SessionSnapshot, error) {
+	return protocol.SessionSnapshot{SessionID: "20261223T060100Z-11112222", Mode: session.ModeGuided, Model: "claude-sonnet-5-5", Effort: "medium"}, nil
+}
+func (f *fakeClient) ResumeSession(_ context.Context, id string) (protocol.SessionSnapshot, error) {
+	f.resumedID = id
+	return protocol.SessionSnapshot{SessionID: id, Mode: session.ModeGuided, Model: "claude-sonnet-5-5", Effort: "medium", Turns: 3, CacheState: "COLD", CostUSD: 0.012}, nil
+}
+func (f *fakeClient) ListSessions(context.Context, string) ([]session.SessionMeta, error) {
+	return f.sessions, nil
+}
+func (f *fakeClient) SubmitTurn(_ context.Context, text string) (protocol.TurnSubmitResult, error) {
+	f.submitted = append(f.submitted, text)
+	return protocol.TurnSubmitResult{Accepted: true}, nil
+}
+func (f *fakeClient) CancelTurn(context.Context) error {
+	f.cancelled++
+	return nil
+}
+func (f *fakeClient) SetEffort(_ context.Context, effort string, confirm bool) (protocol.EffortSetResult, error) {
+	f.effortSet = effort
+	f.effortConfirm = confirm
+	if !confirm {
+		return protocol.EffortSetResult{NeedsConfirmation: true, Warning: "effort cache bust"}, nil
+	}
+	return protocol.EffortSetResult{Applied: true, Effort: effort, CacheSafe: false}, nil
+}
+func (f *fakeClient) SetModel(_ context.Context, model string, confirm bool) (protocol.ModelSetResult, error) {
+	f.modelSet = model
+	f.modelConfirm = confirm
+	if !confirm {
+		return protocol.ModelSetResult{NeedsConfirmation: true, SuggestHandoff: true, Warning: "model re-bill warning"}, nil
+	}
+	return protocol.ModelSetResult{Applied: true, Model: model, SessionID: "20261223T060000Z-abcdef01"}, nil
+}
+func (f *fakeClient) SetMode(_ context.Context, mode session.Mode) (protocol.SessionSnapshot, error) {
+	return protocol.SessionSnapshot{SessionID: "20261223T060000Z-abcdef01", Mode: mode, Model: "claude-sonnet-5-5", Effort: "medium"}, nil
+}
+func (f *fakeClient) Handoff(_ context.Context, p protocol.HandoffParams) (protocol.HandoffResult, error) {
+	f.handoffModel = p.Model
+	return protocol.HandoffResult{
+		OldSessionID: "20261223T060000Z-abcdef01",
+		Snapshot:     protocol.SessionSnapshot{SessionID: "20261223T060200Z-9999aaaa", Mode: session.ModeGuided, Model: p.Model, Effort: "medium"},
+		Packet:       "# Handoff Packet",
+	}, nil
+}
+func (f *fakeClient) GetCost(context.Context) (protocol.CostStatus, error) {
+	return protocol.CostStatus{CostUSD: 0.042, Turns: 4, InputTokens: 500, CacheReadTokens: 4500, OutputTokens: 200, CacheHitRatio: 0.9, ReconcileRatio: 1.05, CacheState: "WARM"}, nil
+}
+func (f *fakeClient) ListApprovals(context.Context) ([]protocol.ApprovalEntry, error) {
+	return []protocol.ApprovalEntry{{Hash: "abcdef123456", Command: "go test ./..."}}, nil
+}
+func (f *fakeClient) ClearApprovals(context.Context) error {
+	f.clearedAppr++
+	return nil
+}
+func (f *fakeClient) RespondApproval(_ context.Context, reqID string, approved, cache bool) error {
+	f.approvalReqID = reqID
+	f.approvalOK = approved
+	f.approvalCache = cache
+	return nil
+}
+func (f *fakeClient) Shutdown(context.Context) error {
+	f.shutdown++
+	return nil
+}
+
+func runCmd(m Model, cmd tea.Cmd) Model {
+	if cmd == nil {
+		return m
+	}
+	msg := cmd()
+	if msg == nil {
+		return m
+	}
+	next, _ := m.Update(msg)
+	return next.(Model)
+}
+
+func typeText(m Model, s string) Model {
+	for _, r := range s {
+		next, _ := m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+		m = next.(Model)
+	}
+	return m
+}
+
+func pushProto(t *testing.T, m Model, method string, params any) Model {
+	t.Helper()
+	msg, err := protocol.NewNotification(method, params)
+	if err != nil {
+		t.Fatalf("NewNotification: %v", err)
+	}
+	next, _ := m.Update(protoMsg{msg: msg})
+	return next.(Model)
+}
+
+func TestTUIViewStreamingDiffAndStatusBar(t *testing.T) {
+	fc := &fakeClient{}
+	m := New(Config{
+		Client: fc,
+		InitialSnap: protocol.SessionSnapshot{
+			SessionID:         "20261223T060000Z-abcdef01",
+			Mode:              session.ModeGuided,
+			Model:             "claude-sonnet-5-5",
+			Effort:            "medium",
+			CacheState:        "WARM",
+			CacheTTLRemainSec: 220,
+			LastPromptTokens:  12400,
+			ContextWindow:     200000,
+			CostUSD:           0.0123,
+			CacheHitRatio:     0.92,
+		},
+	})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = next.(Model)
+	next, _ = m.Update(tea.BackgroundColorMsg{})
+	m = next.(Model)
+
+	v := m.View()
+	if !v.AltScreen || v.MouseMode != tea.MouseModeCellMotion {
+		t.Fatalf("expected declarative AltScreen and MouseModeCellMotion, got %+v", v)
+	}
+	for _, want := range []string{"abcdef01", "guided", "claude-sonnet-5-5", "medium", "WARM 3m40s", "92%", "12.4K/200.0K", "$0.0123"} {
+		if !strings.Contains(v.Content, want) {
+			t.Fatalf("status bar missing %q in:\n%s", want, v.Content)
+		}
+	}
+
+	m = pushProto(t, m, protocol.NotifyStream, protocol.StreamNotification{Type: "thinking_delta", Thinking: "planning edit"})
+	if !strings.Contains(m.View().Content, "thinking… (13 chars)") {
+		t.Fatalf("expected compact thinking indicator:\n%s", m.View().Content)
+	}
+
+	m = pushProto(t, m, protocol.NotifyStream, protocol.StreamNotification{Type: "text_delta", Text: "updating main.go"})
+	if strings.Contains(m.View().Content, "thinking…") || !strings.Contains(m.View().Content, "updating main.go") {
+		t.Fatalf("expected thinking collapsed and streamed text shown:\n%s", m.View().Content)
+	}
+
+	m = pushProto(t, m, protocol.NotifyStream, protocol.StreamNotification{Type: "tool_use_start", ToolName: "edit"})
+	m = pushProto(t, m, protocol.NotifyToolResult, protocol.ToolResultNotification{
+		ToolName: "edit",
+		Diff:     "--- a/main.go\n+++ b/main.go\n@@ -1,1 +1,1 @@\n-old\n+new",
+	})
+	m = pushProto(t, m, protocol.NotifyTurnDone, protocol.TurnDoneNotification{
+		Cost: protocol.CostStatus{CacheState: "WARM", CacheHitRatio: 0.95, LastPromptTokens: 13000, ContextWindow: 200000, CostUSD: 0.02},
+	})
+	content := m.View().Content
+	for _, want := range []string{"✓ edit", "-old", "+new", "95%", "13.0K/200.0K", "$0.0200"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("expected %q in rendered view:\n%s", want, content)
+		}
+	}
+}
+
+func TestTUIApprovalConfirmResumeSlashAndCtrlC(t *testing.T) {
+	fc := &fakeClient{
+		sessions: []session.SessionMeta{
+			{SessionID: "sess-aaa", Mode: session.ModeGuided, Model: "m1", Turns: 2, Title: "first"},
+			{SessionID: "sess-bbb", Mode: session.ModeFrontier, Model: "m2", Turns: 5, Title: "second"},
+		},
+	}
+	m := New(Config{
+		Client: fc,
+		InitialSnap: protocol.SessionSnapshot{
+			SessionID:  "20261223T060000Z-abcdef01",
+			Mode:       session.ModeGuided,
+			Model:      "claude-sonnet-5-5",
+			Effort:     "medium",
+			TurnActive: true,
+		},
+	})
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m = next.(Model)
+
+	// Ctrl+C while TurnActive cancels turn instead of quitting.
+	next, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	m = runCmd(next.(Model), cmd)
+	if fc.cancelled != 1 || fc.shutdown != 0 {
+		t.Fatalf("expected active Ctrl+C to cancel turn only, got cancelled=%d shutdown=%d", fc.cancelled, fc.shutdown)
+	}
+
+	// Shift+Enter inserts newline; Enter submits.
+	m = typeText(m, "line1")
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+	m = next.(Model)
+	m = typeText(m, "line2")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if len(fc.submitted) != 1 || fc.submitted[0] != "line1\nline2" {
+		t.Fatalf("expected multiline submit, got %+v", fc.submitted)
+	}
+
+	// /effort warning -> y confirms.
+	m = typeText(m, "/effort high")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if !strings.Contains(m.View().Content, "effort cache bust") {
+		t.Fatalf("expected effort confirmation prompt in view:\n%s", m.View().Content)
+	}
+	next, cmd = m.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
+	m = runCmd(next.(Model), cmd)
+	if fc.effortSet != "high" || !fc.effortConfirm {
+		t.Fatalf("expected confirmed effort set, got %q confirm=%v", fc.effortSet, fc.effortConfirm)
+	}
+
+	// /model warning -> h triggers handoff.
+	m = typeText(m, "/model claude-opus-5-6")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if !strings.Contains(m.View().Content, "[h] handoff") {
+		t.Fatalf("expected model handoff prompt in view:\n%s", m.View().Content)
+	}
+	next, cmd = m.Update(tea.KeyPressMsg{Code: 'h', Text: "h"})
+	m = runCmd(next.(Model), cmd)
+	if fc.handoffModel != "claude-opus-5-6" {
+		t.Fatalf("expected handoff to claude-opus-5-6, got %q", fc.handoffModel)
+	}
+
+	// /resume picker -> j -> enter selects sess-bbb.
+	m = typeText(m, "/resume")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if !strings.Contains(m.View().Content, "sess-bbb") {
+		t.Fatalf("expected resume picker listing sessions:\n%s", m.View().Content)
+	}
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m = next.(Model)
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if fc.resumedID != "sess-bbb" {
+		t.Fatalf("expected resume of sess-bbb, got %q", fc.resumedID)
+	}
+
+	// /cost, /approvals clear, /clear (viewport only).
+	m = typeText(m, "/cost")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if !strings.Contains(m.View().Content, "$0.0420") {
+		t.Fatalf("expected /cost breakdown in viewport:\n%s", m.View().Content)
+	}
+	m = typeText(m, "/approvals clear")
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if fc.clearedAppr != 1 {
+		t.Fatalf("expected ClearApprovals called once, got %d", fc.clearedAppr)
+	}
+	m = typeText(m, "/clear")
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = next.(Model)
+	if !strings.Contains(m.View().Content, "ready. type a prompt") {
+		t.Fatalf("expected cleared viewport placeholder:\n%s", m.View().Content)
+	}
+}
+
+func TestTUIApprovalKeysOnceCacheDenyAndIdleQuit(t *testing.T) {
+	for _, tc := range []struct {
+		key       rune
+		wantOK    bool
+		wantCache bool
+	}{
+		{'y', true, false},
+		{'a', true, true},
+		{'n', false, false},
+	} {
+		fc := &fakeClient{}
+		m := New(Config{Client: fc})
+		next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+		m = next.(Model)
+
+		m = pushProto(t, m, protocol.NotifyApprovalRequest, protocol.ApprovalRequestNotification{
+			RequestID: "apr-1", Command: "rm -f tmp.txt",
+		})
+		if !strings.Contains(m.View().Content, "[y] once  [a] allow & cache  [n] deny") {
+			t.Fatalf("approval prompt missing:\n%s", m.View().Content)
+		}
+		next, cmd := m.Update(tea.KeyPressMsg{Code: tc.key, Text: string(tc.key)})
+		m = runCmd(next.(Model), cmd)
+		if fc.approvalReqID != "apr-1" || fc.approvalOK != tc.wantOK || fc.approvalCache != tc.wantCache {
+			t.Fatalf("key %q -> got id=%q ok=%v cache=%v, want ok=%v cache=%v",
+				tc.key, fc.approvalReqID, fc.approvalOK, fc.approvalCache, tc.wantOK, tc.wantCache)
+		}
+	}
+
+	// Idle Ctrl+C calls Shutdown and quits.
+	fc := &fakeClient{}
+	m := New(Config{Client: fc})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	m = runCmd(next.(Model), cmd)
+	if fc.shutdown != 1 {
+		t.Fatalf("expected idle Ctrl+C to call Shutdown, got %d", fc.shutdown)
+	}
+}

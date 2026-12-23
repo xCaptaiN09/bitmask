@@ -50,17 +50,36 @@ type CachedApproval struct {
 	Command string
 }
 
+// ApprovalDecision controls whether a bash command runs and whether the
+// approval is cached for future identical command-line hashes.
+type ApprovalDecision struct {
+	Approved bool
+	Cache    bool
+}
+
 // CachedApprover caches positive approvals keyed by SHA-256 of the command line.
 type CachedApprover struct {
 	mu       sync.Mutex
-	prompt   func(ctx context.Context, command, cmdHash string) (bool, error)
+	decide   func(ctx context.Context, command, cmdHash string) (ApprovalDecision, error)
 	approved map[string]string
 }
 
-// NewCachedApprover wraps a prompt callback with command-hash caching.
+// NewCachedApprover wraps a boolean prompt callback and caches approved hashes.
 func NewCachedApprover(prompt func(ctx context.Context, command, cmdHash string) (bool, error)) *CachedApprover {
+	var decide func(ctx context.Context, command, cmdHash string) (ApprovalDecision, error)
+	if prompt != nil {
+		decide = func(ctx context.Context, command, cmdHash string) (ApprovalDecision, error) {
+			ok, err := prompt(ctx, command, cmdHash)
+			return ApprovalDecision{Approved: ok, Cache: ok}, err
+		}
+	}
+	return NewDecisionApprover(decide)
+}
+
+// NewDecisionApprover wraps a callback that distinguishes approve-once vs approve-and-cache.
+func NewDecisionApprover(decide func(ctx context.Context, command, cmdHash string) (ApprovalDecision, error)) *CachedApprover {
 	return &CachedApprover{
-		prompt:   prompt,
+		decide:   decide,
 		approved: make(map[string]string),
 	}
 }
@@ -71,7 +90,7 @@ func CommandHash(command string) string {
 }
 
 // Approve returns true immediately if the command hash is cached; otherwise it
-// calls the prompt function and caches positive approvals only.
+// calls decide and caches the hash only when Approved && Cache.
 func (c *CachedApprover) Approve(ctx context.Context, command string) (bool, error) {
 	hash := CommandHash(command)
 
@@ -80,22 +99,22 @@ func (c *CachedApprover) Approve(ctx context.Context, command string) (bool, err
 		c.mu.Unlock()
 		return true, nil
 	}
-	prompt := c.prompt
+	decide := c.decide
 	c.mu.Unlock()
 
-	if prompt == nil {
+	if decide == nil {
 		return false, nil
 	}
-	ok, err := prompt(ctx, command, hash)
+	dec, err := decide(ctx, command, hash)
 	if err != nil {
 		return false, err
 	}
-	if ok {
+	if dec.Approved && dec.Cache {
 		c.mu.Lock()
 		c.approved[hash] = command
 		c.mu.Unlock()
 	}
-	return ok, nil
+	return dec.Approved, nil
 }
 
 // List returns cached approvals sorted by hash.

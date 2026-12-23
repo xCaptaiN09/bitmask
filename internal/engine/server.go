@@ -183,7 +183,7 @@ func (s *Server) dispatch(ctx context.Context, msg protocol.Message) (protocol.M
 		if err := json.Unmarshal(msg.Params, &p); err != nil {
 			return errResp(protocol.CodeInvalidParams, err), false
 		}
-		if err := s.engine.RespondApproval(p.RequestID, p.Approved); err != nil {
+		if err := s.engine.RespondApproval(p.RequestID, p.Approved, p.Cache); err != nil {
 			return errResp(protocol.CodeInvalidParams, err), false
 		}
 		return okResp(protocol.AckResult{OK: true}), false

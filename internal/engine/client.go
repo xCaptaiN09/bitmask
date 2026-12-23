@@ -217,8 +217,12 @@ func (c *Client) ClearApprovals(ctx context.Context) error {
 	return c.Call(ctx, protocol.MethodApprovalsClear, nil, nil)
 }
 
-func (c *Client) RespondApproval(ctx context.Context, reqID string, approved bool) error {
-	return c.Call(ctx, protocol.MethodApprovalRespond, protocol.ApprovalRespondParams{RequestID: reqID, Approved: approved}, nil)
+func (c *Client) RespondApproval(ctx context.Context, reqID string, approved, cache bool) error {
+	return c.Call(ctx, protocol.MethodApprovalRespond, protocol.ApprovalRespondParams{
+		RequestID: reqID,
+		Approved:  approved,
+		Cache:     cache,
+	}, nil)
 }
 
 func (c *Client) Shutdown(ctx context.Context) error {

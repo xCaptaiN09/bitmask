@@ -206,6 +206,7 @@ type ApprovalsListResult struct {
 type ApprovalRespondParams struct {
 	RequestID string `json:"request_id"`
 	Approved  bool   `json:"approved"`
+	Cache     bool   `json:"cache,omitempty"`
 }
 
 // AckResult is a minimal boolean acknowledgement payload.

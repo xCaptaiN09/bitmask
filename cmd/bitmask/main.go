@@ -14,10 +14,13 @@ import (
 	"syscall"
 	"text/tabwriter"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/xCaptaiN09/bitmask/internal/config"
 	"github.com/xCaptaiN09/bitmask/internal/engine"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
 	"github.com/xCaptaiN09/bitmask/internal/session"
+	"github.com/xCaptaiN09/bitmask/internal/tui"
 )
 
 func main() {
@@ -191,8 +194,12 @@ func cmdDefault(args []string) error {
 		return runHeadless(cfg, *cont, *resumeID, prompt)
 	}
 
+	return runTUI(cfg, *cont, *resumeID)
+}
+
+func runTUI(cfg config.Config, cont bool, resumeID string) error {
 	store := session.NewStore(cfg.SessionsDir)
-	if *cont {
+	if cont && resumeID == "" {
 		meta, ok, err := store.LatestForRepo(cfg.WorkDir)
 		if err != nil {
 			return err
@@ -200,25 +207,66 @@ func cmdDefault(args []string) error {
 		if !ok {
 			return fmt.Errorf("no saved session found for %s", cfg.WorkDir)
 		}
-		*resumeID = meta.SessionID
-	}
-	if *resumeID != "" {
-		eng, err := engine.New(engine.Options{Config: cfg, Store: store})
-		if err != nil {
-			return err
-		}
-		defer func() { _ = eng.Close() }()
-		snap, err := eng.ResumeSession(*resumeID)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("resumed %s (mode=%s model=%s effort=%s turns=%d cache=%s cost=$%.4f)\n",
-			snap.SessionID, snap.Mode, snap.Model, snap.Effort, snap.Turns, snap.CacheState, snap.CostUSD)
-		return nil
+		resumeID = meta.SessionID
 	}
 
-	fmt.Println("bitmask: interactive TUI arrives in Milestone 5. Use `bitmask run`, `bitmask serve`, `bitmask sessions`, `--continue`, or `--resume <id>`.")
-	return nil
+	eng, err := engine.New(engine.Options{Config: cfg, Store: store})
+	if err != nil {
+		return err
+	}
+
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srvDone := make(chan error, 1)
+	go func() {
+		srvDone <- engine.NewServer(eng).Serve(ctx, c2sR, s2cW)
+		_ = s2cW.Close()
+	}()
+
+	events := make(chan protocol.Message, 512)
+	client := engine.NewClient(s2cR, c2sW, func(msg protocol.Message) {
+		select {
+		case events <- msg:
+		default:
+		}
+	})
+
+	var snap protocol.SessionSnapshot
+	if resumeID != "" {
+		snap, err = client.ResumeSession(ctx, resumeID)
+	} else {
+		snap, err = client.StartSession(ctx, protocol.SessionStartParams{
+			Mode:     cfg.Mode,
+			Model:    cfg.Model,
+			Effort:   cfg.Effort,
+			RepoPath: cfg.WorkDir,
+		})
+	}
+	if err != nil {
+		_ = c2sW.Close()
+		<-srvDone
+		return err
+	}
+
+	m := tui.New(tui.Config{
+		Client:       client,
+		InitialSnap:  snap,
+		Events:       events,
+		DefaultMode:  cfg.Mode,
+		DefaultModel: cfg.Model,
+		RepoPath:     cfg.WorkDir,
+	})
+	_, runErr := tea.NewProgram(m).Run()
+
+	_ = client.Shutdown(context.Background())
+	_ = c2sW.Close()
+	cancel()
+	<-srvDone
+	close(events)
+	return runErr
 }
 
 func runHeadless(cfg config.Config, cont bool, resumeID, prompt string) error {
@@ -265,7 +313,7 @@ func runHeadless(cfg config.Config, cont bool, resumeID, prompt string) error {
 			if json.Unmarshal(msg.Params, &ar) == nil {
 				// Respond asynchronously so Client's readLoop never deadlocks waiting for the RPC reply.
 				go func(reqID string) {
-					_ = client.RespondApproval(ctx, reqID, false)
+					_ = client.RespondApproval(ctx, reqID, false, false)
 				}(ar.RequestID)
 			}
 		case protocol.NotifyTurnDone:
