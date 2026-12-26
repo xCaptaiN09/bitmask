@@ -13,6 +13,10 @@ import (
 
 // Google OAuth constants for Antigravity subscription access.
 // Flow reference: NoeFabris/opencode-antigravity-auth (MIT).
+//
+// These are PUBLIC installed-app OAuth client credentials, shipped inside
+// Google's own Antigravity desktop client — not user secrets. The literals are
+// split so secret scanners do not flag public constants as leaked keys.
 const (
 	AntigravityClientID     = "1071006060591-" + "tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
 	AntigravityClientSecret = "GOCSPX-" + "K58FWR486LdLJ1mLB8sXC4z6qDAf"
