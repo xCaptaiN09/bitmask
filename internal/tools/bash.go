@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
+	"github.com/xCaptaiN09/bitmask/internal/proc"
 	"github.com/xCaptaiN09/bitmask/internal/sandbox"
 	"github.com/xCaptaiN09/bitmask/internal/session"
 )
@@ -207,16 +207,12 @@ func (r *Registry) runBashCommand(ctx context.Context, command string, timeout t
 		cmd = exec.CommandContext(runCtx, "sh", "-c", command)
 	}
 	cmd.Dir = r.workDir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = proc.SysAttr()
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
 		}
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return nil
-		}
-		return err
+		return proc.KillGroup(cmd.Process.Pid)
 	}
 	cmd.WaitDelay = 2 * time.Second
 

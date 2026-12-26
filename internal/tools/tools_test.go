@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
+	"github.com/xCaptaiN09/bitmask/internal/proc"
 	"github.com/xCaptaiN09/bitmask/internal/session"
 	"github.com/xCaptaiN09/bitmask/internal/tools"
 )
@@ -155,6 +156,9 @@ func TestCachedApproverGate(t *testing.T) {
 }
 
 func TestBashKillsProcessGroupOnTimeoutAndCancel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("process-group semantics are POSIX-specific")
+	}
 	workDir := t.TempDir()
 	reg, _ := newTestRegistry(t, session.ModeFrontier, workDir, tools.AutoApprover{})
 
@@ -402,7 +406,7 @@ func assertPIDDead(t *testing.T, pidFile string) {
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := syscall.Kill(pid, 0); err != nil {
+		if !proc.Alive(pid) {
 			return
 		}
 		if stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
@@ -415,6 +419,6 @@ func assertPIDDead(t *testing.T, pidFile string) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	stat, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	_ = syscall.Kill(pid, syscall.SIGKILL)
+	proc.KillPID(pid)
 	t.Fatalf("child process %d survived process-group kill (stat=%q)", pid, strings.TrimSpace(string(stat)))
 }
