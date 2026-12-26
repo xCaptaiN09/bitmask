@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	"github.com/xCaptaiN09/bitmask/internal/crash"
 )
 
 type sseEvent struct {
@@ -18,13 +20,13 @@ type sseEvent struct {
 func readSSE(ctx context.Context, body io.ReadCloser, handle func(sseEvent) error) error {
 	done := make(chan struct{})
 	defer close(done)
-	go func() {
+	crash.Go("sse cancel watcher", func() {
 		select {
 		case <-ctx.Done():
 			_ = body.Close()
 		case <-done:
 		}
-	}()
+	})
 
 	br := bufio.NewReaderSize(body, 64*1024)
 	var eventName string

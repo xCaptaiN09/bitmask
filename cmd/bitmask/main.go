@@ -20,6 +20,7 @@ import (
 
 	bitmaskauth "github.com/xCaptaiN09/bitmask/internal/auth"
 	"github.com/xCaptaiN09/bitmask/internal/config"
+	"github.com/xCaptaiN09/bitmask/internal/crash"
 	"github.com/xCaptaiN09/bitmask/internal/engine"
 	"github.com/xCaptaiN09/bitmask/internal/eval"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
@@ -546,7 +547,28 @@ func cmdDefault(args []string) error {
 	return runTUI(cfg, *cont, *resumeID)
 }
 
-func runTUI(cfg config.Config, cont bool, resumeID string) error {
+func runTUI(cfg config.Config, cont bool, resumeID string) (err error) {
+	// Capture stderr (runtime panics, fatal errors) into a durable crash log
+	// and recover top-level panics so the terminal is always restored and the
+	// user is told where the report lives.
+	stopStderr := crash.RedirectStderr()
+	defer func() {
+		if r := recover(); r != nil {
+			path := crash.Capture(r, "tui top-level provider="+cfg.Provider+" model="+cfg.Model)
+			if p := stopStderr(); p != "" && path == "" {
+				path = p
+			}
+			if path != "" {
+				fmt.Fprintf(os.Stdout, "bitmask: internal crash — log saved: %s\n", path)
+			}
+			err = fmt.Errorf("internal crash: %v", r)
+			return
+		}
+		if p := stopStderr(); p != "" {
+			fmt.Fprintf(os.Stdout, "bitmask: crash log saved: %s\n", p)
+		}
+	}()
+
 	store := session.NewStore(cfg.SessionsDir)
 	if cont && resumeID == "" {
 		meta, ok, err := store.LatestForRepo(cfg.WorkDir)
@@ -571,8 +593,14 @@ func runTUI(cfg config.Config, cont bool, resumeID string) error {
 
 	srvDone := make(chan error, 1)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				path := crash.Capture(r, "engine server")
+				srvDone <- fmt.Errorf("server crash: %v (crash log: %s)", r, path)
+			}
+			_ = s2cW.Close()
+		}()
 		srvDone <- engine.NewServer(eng).Serve(ctx, c2sR, s2cW)
-		_ = s2cW.Close()
 	}()
 
 	events := make(chan protocol.Message, 512)
@@ -672,8 +700,14 @@ func runHeadless(cfg config.Config, cont bool, resumeID, prompt, outputFormat st
 
 	srvDone := make(chan error, 1)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				path := crash.Capture(r, "engine server")
+				srvDone <- fmt.Errorf("server crash: %v (crash log: %s)", r, path)
+			}
+			_ = s2cW.Close()
+		}()
 		srvDone <- engine.NewServer(eng).Serve(ctx, c2sR, s2cW)
-		_ = s2cW.Close()
 	}()
 
 	turnDone := make(chan protocol.TurnDoneNotification, 1)
@@ -699,9 +733,9 @@ func runHeadless(cfg config.Config, cont bool, resumeID, prompt, outputFormat st
 			var ar protocol.ApprovalRequestNotification
 			if json.Unmarshal(msg.Params, &ar) == nil {
 				// Respond asynchronously so Client's readLoop never deadlocks waiting for the RPC reply.
-				go func(reqID string) {
-					_ = client.RespondApproval(ctx, reqID, false, false)
-				}(ar.RequestID)
+				crash.Go("headless approval respond", func() {
+					_ = client.RespondApproval(ctx, ar.RequestID, false, false)
+				})
 			}
 		case protocol.NotifyTurnDone:
 			var td protocol.TurnDoneNotification
@@ -718,7 +752,7 @@ func runHeadless(cfg config.Config, cont bool, resumeID, prompt, outputFormat st
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigCh)
 	var sigOnce sync.Once
-	go func() {
+	crash.Go("headless signal handler", func() {
 		for range sigCh {
 			first := false
 			sigOnce.Do(func() { first = true })
@@ -729,7 +763,7 @@ func runHeadless(cfg config.Config, cont bool, resumeID, prompt, outputFormat st
 				return
 			}
 		}
-	}()
+	})
 
 	var snap protocol.SessionSnapshot
 	if resumeID != "" {

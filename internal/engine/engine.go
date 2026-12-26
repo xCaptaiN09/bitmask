@@ -14,6 +14,7 @@ import (
 	"github.com/xCaptaiN09/bitmask/internal/checkpoint"
 	"github.com/xCaptaiN09/bitmask/internal/config"
 	"github.com/xCaptaiN09/bitmask/internal/contextdocs"
+	"github.com/xCaptaiN09/bitmask/internal/crash"
 	"github.com/xCaptaiN09/bitmask/internal/mcp"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
 	"github.com/xCaptaiN09/bitmask/internal/provider"
@@ -652,7 +653,7 @@ func (e *Engine) SubmitTurn(parentCtx context.Context, text string) (protocol.Tu
 	go func() {
 		defer e.turnWG.Done()
 		defer cancel()
-		stopReason, cancelled, err := e.runTurn(ctx, text)
+		stopReason, cancelled, err := e.runTurnGuarded(ctx, text)
 
 		e.mu.Lock()
 		e.turnCancel = nil
@@ -750,14 +751,74 @@ func (e *Engine) Close() error {
 	return err
 }
 
-func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, cancelled bool, err error) {
+// crashContext describes the active session for crash reports.
+func (e *Engine) crashContext() string {
 	e.mu.Lock()
-	log := e.log
-	reg := e.registry
-	sid := e.sessionID
-	model := e.activeModel
-	effort := e.effort
-	e.mu.Unlock()
+	defer e.mu.Unlock()
+	return fmt.Sprintf("session=%s provider=%s model=%s effort=%s mode=%s repo=%s",
+		e.sessionID, e.cfg.Provider, e.activeModel, e.effort, e.mode, e.repoPath)
+}
+
+// safeGo runs a background goroutine with panic capture; a crash is reported
+// as a note with the log path instead of killing the process.
+func (e *Engine) safeGo(name string, fn func()) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				path := crash.Capture(r, e.crashContext()+" goroutine="+name)
+				text := "internal error in " + name + " (recovered)"
+				if path != "" {
+					text += " — crash log saved: " + path
+				}
+				e.emit(protocol.NotifyNote, protocol.NoteNotification{Text: text})
+			}
+		}()
+		fn()
+	}()
+}
+
+// locked runs fn under e.mu with a deferred unlock so a panic inside fn can
+// never leave the engine mutex permanently held.
+func (e *Engine) locked(fn func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	fn()
+}
+
+// runTurnGuarded converts a panic anywhere in the turn pipeline (provider
+// adapters, tools, rendering) into a normal turn error plus a durable crash
+// report, keeping the TUI alive and the session resumable.
+func (e *Engine) runTurnGuarded(ctx context.Context, text string) (stopReason string, cancelled bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			path := crash.Capture(r, e.crashContext()+" phase=turn")
+			note := "internal crash recovered — the turn was aborted safely"
+			if path != "" {
+				note += "; crash log saved: " + path
+			}
+			e.emit(protocol.NotifyNote, protocol.NoteNotification{Text: note})
+			stopReason, cancelled = "", false
+			if path != "" {
+				err = fmt.Errorf("internal crash: %v (crash log: %s)", r, path)
+			} else {
+				err = fmt.Errorf("internal crash: %v", r)
+			}
+		}
+	}()
+	return e.runTurn(ctx, text)
+}
+
+func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, cancelled bool, err error) {
+	var log *session.Log
+	var reg *tools.Registry
+	var sid, model, effort string
+	e.locked(func() {
+		log = e.log
+		reg = e.registry
+		sid = e.sessionID
+		model = e.activeModel
+		effort = e.effort
+	})
 
 	e.captureCheckpoint(text)
 
@@ -770,10 +831,11 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 	}); err != nil {
 		return "", false, err
 	}
-	e.mu.Lock()
-	e.updateIndexLocked()
-	snap := e.snapshotLocked()
-	e.mu.Unlock()
+	var snap protocol.SessionSnapshot
+	e.locked(func() {
+		e.updateIndexLocked()
+		snap = e.snapshotLocked()
+	})
 	e.emit(protocol.NotifyStatus, snap)
 
 	for step := 0; step < maxStepsPerTurn; step++ {
@@ -845,10 +907,10 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 			}
 		}
 
-		e.mu.Lock()
-		e.updateIndexLocked()
-		snap = e.snapshotLocked()
-		e.mu.Unlock()
+		e.locked(func() {
+			e.updateIndexLocked()
+			snap = e.snapshotLocked()
+		})
 		e.emit(protocol.NotifyStatus, snap)
 
 		if len(toolCalls) == 0 {
@@ -862,9 +924,7 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 					}); err != nil {
 						return "", false, err
 					}
-					e.mu.Lock()
-					e.updateIndexLocked()
-					e.mu.Unlock()
+					e.locked(func() { e.updateIndexLocked() })
 					continue
 				}
 			}
@@ -876,9 +936,7 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 		for i, tc := range toolCalls {
 			if ctx.Err() != nil {
 				e.appendCancelledTools(log, sid, toolCalls[i:])
-				e.mu.Lock()
-				e.updateIndexLocked()
-				e.mu.Unlock()
+				e.locked(func() { e.updateIndexLocked() })
 				return "", true, nil
 			}
 			callReq := tools.CallRequest{
@@ -934,9 +992,7 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 
 			if ctx.Err() != nil {
 				e.appendCancelledTools(log, sid, toolCalls[i+1:])
-				e.mu.Lock()
-				e.updateIndexLocked()
-				e.mu.Unlock()
+				e.locked(func() { e.updateIndexLocked() })
 				return "", true, nil
 			}
 		}
@@ -951,9 +1007,7 @@ func (e *Engine) runTurn(ctx context.Context, text string) (stopReason string, c
 				return "", false, err
 			}
 		}
-		e.mu.Lock()
-		e.updateIndexLocked()
-		e.mu.Unlock()
+		e.locked(func() { e.updateIndexLocked() })
 	}
 
 	return "", false, fmt.Errorf("exceeded max steps per turn (%d)", maxStepsPerTurn)

@@ -60,17 +60,53 @@ func (m *Model) stageFile(path string) string {
 }
 
 // stagePaste collapses a large paste into a token; the full text travels with
-// the prompt on submit.
+// the prompt on submit. Tokens are kept unique so two pastes of the same size
+// never alias each other.
 func (m *Model) stagePaste(text string) string {
 	lines := strings.Count(text, "\n") + 1
-	token := fmt.Sprintf("[pasted %d lines]", lines)
+	base := fmt.Sprintf("[pasted %d lines]", lines)
 	if lines == 1 {
-		token = fmt.Sprintf("[pasted %d chars]", len([]rune(text)))
+		base = fmt.Sprintf("[pasted %d chars]", len([]rune(text)))
+	}
+	token := base
+	for n := 2; m.hasToken(token); n++ {
+		token = strings.TrimSuffix(base, "]") + fmt.Sprintf(" #%d]", n)
 	}
 	m.attachments = append(m.attachments, stagedAttachment{
 		token: token, kind: "paste", text: text, label: token,
 	})
 	return token
+}
+
+func (m Model) hasToken(token string) bool {
+	for _, a := range m.attachments {
+		if a.token == token {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneAttachments drops any staged attachment whose token no longer appears
+// in the input (e.g. the user backspaced it away). Returns the dropped tokens
+// so the caller can surface a note. This keeps backspace == unstage.
+func (m *Model) pruneAttachments() []string {
+	return m.pruneAgainst(m.input.Value())
+}
+
+// pruneAgainst drops staged attachments whose token is absent from val.
+func (m *Model) pruneAgainst(val string) []string {
+	kept := m.attachments[:0]
+	var dropped []string
+	for _, a := range m.attachments {
+		if strings.Contains(val, a.token) {
+			kept = append(kept, a)
+		} else {
+			dropped = append(dropped, a.token)
+		}
+	}
+	m.attachments = kept
+	return dropped
 }
 
 // expandAttachments swaps tokens for wire content: files become @path mentions

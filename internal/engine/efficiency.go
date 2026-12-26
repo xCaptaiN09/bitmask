@@ -61,7 +61,7 @@ func (e *Engine) startKeepalive(ctx context.Context) {
 	if !e.cfg.Keepalive {
 		return
 	}
-	go func() {
+	e.safeGo("keepalive", func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -72,7 +72,7 @@ func (e *Engine) startKeepalive(ctx context.Context) {
 				e.keepalivePing(ctx)
 			}
 		}
-	}()
+	})
 }
 
 // keepalivePing sends a 1-token request to refresh the prompt cache when it is

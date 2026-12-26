@@ -83,6 +83,8 @@ Input superpowers:
   (PDFs go to the model as documents, `.docx` is extracted to text)
 - Large pastes collapse to `[pasted N lines]` — the full text travels with the
   prompt on submit, the input stays readable
+- Backspace a token away to unstage it — deleted `[image1]`/`[pdf1]`/`[pasted …]`
+  tokens are never sent; `/detach` drops everything staged
 - `ctrl+v` pastes a clipboard image (Wayland `wl-paste`, X11 `xclip` fallback)
 - `ctrl+shift+v` pastes text · `ctrl+shift+c` copies the last reply (OSC52)
 
@@ -123,6 +125,20 @@ bitmask eval --max-cost 0.05 --min-cache-hit 0.5 --max-wasted-ratio 0.15
 ```
 
 Reports cost-to-green, turns-to-green, cache-hit %, wasted-token ratio, and enforces byte-exact prefix invariants on every task log.
+
+## Crash logs
+
+A panic anywhere in the turn pipeline (provider adapters, tools, rendering) is
+recovered: the turn aborts with an error, the TUI stays alive, and the terminal
+is restored. Every crash writes a timestamped report — reason, session context,
+and the full goroutine stack — to:
+
+```
+$XDG_STATE_HOME/bitmask/crashes/   (default ~/.local/state/bitmask/crashes/)
+```
+
+The path is printed in the transcript (`crash log saved: …`) and on exit, so a
+failure is never silent. Attach that file when reporting a bug.
 
 ## Build from source
 

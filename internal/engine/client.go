@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/xCaptaiN09/bitmask/internal/crash"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
 	"github.com/xCaptaiN09/bitmask/internal/session"
 )
@@ -40,17 +41,16 @@ func NewClient(r io.Reader, w io.Writer, onNotify func(protocol.Message)) *Clien
 
 func (c *Client) readLoop() {
 	defer close(c.done)
+	defer func() {
+		if r := recover(); r != nil {
+			path := crash.Capture(r, "protocol client readLoop")
+			c.fail(fmt.Errorf("client read loop crashed: %v (crash log: %s)", r, path))
+		}
+	}()
 	for {
 		msg, err := c.codec.Read()
 		if err != nil {
-			c.mu.Lock()
-			c.closed = true
-			c.closeErr = err
-			for id, ch := range c.pending {
-				delete(c.pending, id)
-				close(ch)
-			}
-			c.mu.Unlock()
+			c.fail(err)
 			return
 		}
 		if msg.ID != nil {
@@ -72,6 +72,19 @@ func (c *Client) readLoop() {
 			fn(msg)
 		}
 	}
+}
+
+// fail marks the client closed and releases every pending RPC so callers
+// never block forever on a dead connection.
+func (c *Client) fail(err error) {
+	c.mu.Lock()
+	c.closed = true
+	c.closeErr = err
+	for id, ch := range c.pending {
+		delete(c.pending, id)
+		close(ch)
+	}
+	c.mu.Unlock()
 }
 
 // SetNotifier replaces the notification handler.

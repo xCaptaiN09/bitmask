@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/xCaptaiN09/bitmask/internal/config"
+	"github.com/xCaptaiN09/bitmask/internal/crash"
 	"github.com/xCaptaiN09/bitmask/internal/engine"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
 	"github.com/xCaptaiN09/bitmask/internal/provider"
@@ -225,11 +226,11 @@ func runTask(ctx context.Context, cfg Config, mode string, task Task) (res TaskR
 	c2sR, c2sW := io.Pipe()
 	s2cR, s2cW := io.Pipe()
 	srvDone := make(chan struct{})
-	go func() {
+	crash.Go("eval server", func() {
 		defer close(srvDone)
 		_ = engine.NewServer(eng).Serve(ctx, c2sR, s2cW)
 		_ = s2cW.Close()
-	}()
+	})
 
 	turnDoneCh := make(chan protocol.TurnDoneNotification, 1)
 	client := engine.NewClient(s2cR, c2sW, func(msg protocol.Message) {

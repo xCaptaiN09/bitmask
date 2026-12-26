@@ -195,7 +195,7 @@ func (e *Engine) Login(provider string) (protocol.AckResult, error) {
 	sid := e.sessionID
 	e.mu.Unlock()
 
-	go func() {
+	e.safeGo("login", func() {
 		defer e.loginBusy.Store(false)
 		opts := bitmaskauth.LoginOptions{
 			OpenBrowser: true,
@@ -229,6 +229,6 @@ func (e *Engine) Login(provider string) (protocol.AckResult, error) {
 			SessionID: sid,
 			Text:      fmt.Sprintf("logged in to %s as %s — /provider to switch", target, who),
 		})
-	}()
+	})
 	return protocol.AckResult{OK: true}, nil
 }

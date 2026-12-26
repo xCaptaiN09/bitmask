@@ -646,6 +646,7 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, m.shellCmd(cmd)
 		}
 		m.entries = append(m.entries, transcriptEntry{kind: entryUser, text: raw})
+		m.pruneAgainst(raw)
 		sendText := raw
 		if len(m.attachments) > 0 {
 			sendText = m.expandAttachments(raw)
@@ -672,6 +673,10 @@ func (m Model) handleInputKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.slashIdx = 0
 		m.slashTop = 0
 		m.slashDismissed = false
+		if dropped := m.pruneAttachments(); len(dropped) > 0 {
+			m.statusNote = "unstaged " + strings.Join(dropped, " ") + " (removed from prompt)"
+			m.resizeLayout()
+		}
 	}
 	if (len(m.paletteMatches()) > 0) != prevPalette {
 		m.resizeLayout()
@@ -785,7 +790,7 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 			fmt.Fprintf(&b, "\n  %-14s %s", sc.name, sc.hint)
 		}
 		b.WriteString("\n! <command> runs a shell command directly · @path attaches a file or image · / opens the palette")
-		b.WriteString("\ndrag & drop files → [image1]/[pdf1] tokens · large paste → [pasted N lines] · ctrl+v clipboard image · ctrl+shift+v text · ctrl+shift+c copy reply")
+		b.WriteString("\ndrag & drop files → [image1]/[pdf1] tokens · large paste → [pasted N lines] · backspace a token to unstage · ctrl+v clipboard image · ctrl+shift+v text · ctrl+shift+c copy reply")
 		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: b.String()})
 		m.refreshViewport(true)
 		return m, nil

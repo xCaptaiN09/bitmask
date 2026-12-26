@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/xCaptaiN09/bitmask/internal/crash"
 )
 
 // ServerConfig declares one MCP server process.
@@ -160,7 +162,7 @@ func startClient(ctx context.Context, name string, sc ServerConfig) (*client, er
 		pend: map[int64]chan rpcMessage{},
 		done: make(chan struct{}),
 	}
-	go c.readLoop(stdout)
+	crash.Go("mcp readLoop "+name, func() { c.readLoop(stdout) })
 
 	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -328,10 +330,10 @@ func (m *Manager) Call(ctx context.Context, server, tool string, args json.RawMe
 func (c *client) close() error {
 	_ = c.stdin.Close()
 	done := make(chan struct{})
-	go func() {
+	crash.Go("mcp wait", func() {
 		_ = c.cmd.Wait()
 		close(done)
-	}()
+	})
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
