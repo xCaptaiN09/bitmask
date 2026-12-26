@@ -14,6 +14,7 @@ import (
 func TestConfigFileSaveLoadAndPrecedence(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("BITMASK_PROVIDER", "")
@@ -84,6 +85,7 @@ func TestConfigFileSaveLoadAndPrecedence(t *testing.T) {
 }
 
 func TestRunSetupFlows(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Run("anthropic saves secret without echoing", func(t *testing.T) {
 		t.Setenv("ANTHROPIC_API_KEY", "")
 		cfgPath := filepath.Join(t.TempDir(), "config.json")

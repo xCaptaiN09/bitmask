@@ -125,13 +125,43 @@ func (cf *commonFlags) toConfig(fs *flag.FlagSet, base config.Config) (config.Co
 		// Do not leak API keys, base URLs, model IDs, or relay flags from another provider's config.
 		base.APIKey = strings.TrimSpace(os.Getenv("BITMASK_API_KEY"))
 		base.APIKeyEnv = ""
+		preset := config.PresetByID(newProv)
+		if preset != nil {
+			newProv = preset.Provider
+			base.APIKeyEnv = preset.EnvVar
+		}
 		if !explicit["base-url"] {
-			cf.baseURL = strings.TrimSpace(os.Getenv("BITMASK_BASE_URL"))
+			switch {
+			case preset != nil && preset.NeedsURL:
+				// custom relay keeps the saved endpoint
+			case preset != nil:
+				cf.baseURL = preset.BaseURL
+			default:
+				cf.baseURL = strings.TrimSpace(os.Getenv("BITMASK_BASE_URL"))
+			}
 		}
 		if !explicit["model"] {
 			cf.model = strings.TrimSpace(os.Getenv("BITMASK_MODEL"))
 			if cf.model == "" {
+				id := config.PresetIDFor(config.Config{Provider: newProv, BaseURL: strings.TrimSpace(cf.baseURL)})
+				if last, _, _ := config.LoadLast(base.LastPath); last.Models[id] != "" {
+					cf.model = last.Models[id]
+				}
+			}
+			if cf.model == "" && preset != nil {
+				cf.model = preset.DefaultModel
+			}
+			if cf.model == "" {
 				cf.model = config.DefaultModel(newProv)
+			}
+		}
+		if !explicit["effort"] {
+			id := config.PresetIDFor(config.Config{Provider: newProv, BaseURL: strings.TrimSpace(cf.baseURL)})
+			cf.effort = config.DefaultEffort
+			if last, _, _ := config.LoadLast(base.LastPath); last.Efforts[id] != "" {
+				if valid, err := config.ValidateEffort(last.Efforts[id]); err == nil {
+					cf.effort = valid
+				}
 			}
 		}
 		if !explicit["rolling-cache"] {
@@ -147,6 +177,21 @@ func (cf *commonFlags) toConfig(fs *flag.FlagSet, base config.Config) (config.Co
 	base.WorkDir = strings.TrimSpace(cf.workDir)
 	base.AutoApprove = cf.yes
 	base.UseRollingCacheControl = cf.rolling
+	// Explicit flags are deliberate choices: remember them for the next launch.
+	if base.LastPath != "" && (explicit["provider"] || explicit["model"] || explicit["effort"] || explicit["mode"]) {
+		id := config.PresetIDFor(base)
+		selModel, selEffort, selMode := "", "", ""
+		if explicit["provider"] || explicit["model"] {
+			selModel = base.Model
+		}
+		if explicit["provider"] || explicit["effort"] {
+			selEffort = base.Effort
+		}
+		if explicit["mode"] {
+			selMode = string(base.Mode)
+		}
+		_ = config.RememberSelection(base.LastPath, id, selModel, selEffort, selMode)
+	}
 	return base, nil
 }
 
@@ -225,6 +270,7 @@ func cmdEval(args []string) error {
 	if err != nil {
 		return err
 	}
+	base.LastPath = "" // eval runs never touch the user's last-used defaults
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
 	providerName := fs.String("provider", base.Provider, "provider (anthropic or openai)")
 	baseURL := fs.String("base-url", base.BaseURL, "provider API base URL override")
@@ -365,7 +411,7 @@ func runInteractiveSetup(cfgPath string) (cancelled bool, err error) {
 		ConfigPath: cfgPath,
 		Presets:    presets,
 		Save: func(res tui.SetupResult) error {
-			return config.SaveFile(cfgPath, config.FileConfig{
+			if err := config.SaveFile(cfgPath, config.FileConfig{
 				Provider:               res.Provider,
 				BaseURL:                res.BaseURL,
 				APIKey:                 res.APIKey,
@@ -375,7 +421,12 @@ func runInteractiveSetup(cfgPath string) (cancelled bool, err error) {
 				Effort:                 res.Effort,
 				UseRollingCacheControl: res.UseRollingCacheControl,
 				Accent:                 res.Accent,
-			})
+			}); err != nil {
+				return err
+			}
+			// The wizard's choice outranks any stale last-used selection.
+			id := config.PresetIDFor(config.Config{Provider: res.Provider, BaseURL: res.BaseURL})
+			return config.RememberSelection(config.DefaultLastPath(), id, res.Model, res.Effort, res.Mode)
 		},
 	})
 	if err != nil || cancelled {
@@ -636,6 +687,7 @@ func runTUI(cfg config.Config, cont bool, resumeID string) (err error) {
 		DefaultModel: cfg.Model,
 		RepoPath:     cfg.WorkDir,
 		Accent:       cfg.Accent,
+		ShowThinking: cfg.ShowThinking,
 	})
 	finalModel, runErr := tea.NewProgram(m).Run()
 

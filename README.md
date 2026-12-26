@@ -63,6 +63,9 @@ enter selects, esc backs out. No typing required for options.
   models shown, not hidden; new plan models appear without a bitmask update
 - `/effort` — live reasoning levels for the active model (catalog `supported_reasoning_levels`)
 - `/provider` — switch between configured API keys and subscription logins
+- Settings are remembered: your last provider, model, effort, mode, permissions,
+  sandbox and thinking choice carry into the next launch (per-provider model
+  memory, stored in `~/.local/state/bitmask/last.json`); `/setup` sets the baseline
 - `/login` — sign in to ChatGPT/Codex or Antigravity without leaving the TUI
 - `/permissions` — `approval` (ask first) · `auto` (safe commands silent, risky ask) · `full` (no prompts)
 - `/thinking` — show or hide streamed reasoning text

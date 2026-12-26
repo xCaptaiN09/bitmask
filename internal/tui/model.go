@@ -47,6 +47,7 @@ type Client interface {
 	ListProviders(ctx context.Context) (protocol.ProvidersListResult, error)
 	SwitchProvider(ctx context.Context, id string) (protocol.ProviderSetResult, error)
 	SetPermissions(ctx context.Context, level string) (protocol.PermissionsSetResult, error)
+	SetThinking(ctx context.Context, show bool) error
 	Trace(ctx context.Context) (protocol.TraceResult, error)
 	Ps(ctx context.Context, id string) (protocol.PsResult, error)
 	Diff(ctx context.Context, id string) (protocol.DiffResult, error)
@@ -64,6 +65,7 @@ type Config struct {
 	DefaultModel string
 	RepoPath     string
 	Accent       string
+	ShowThinking bool
 }
 
 type entryKind int
@@ -257,6 +259,7 @@ func New(cfg Config) Model {
 		snap:         cfg.InitialSnap,
 		streamBuf:    &strings.Builder{},
 		thinkingBuf:  &strings.Builder{},
+		showThinking: cfg.ShowThinking,
 		histIdx:      -1,
 		dark:         true,
 	}
@@ -836,7 +839,7 @@ func (m Model) handleSlashCommand(raw string) (tea.Model, tea.Cmd) {
 			}
 			m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "thinking output " + state})
 			m.refreshViewport(true)
-			return m, nil
+			return m, m.persistThinkingCmd(m.showThinking)
 		}
 		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "usage: /thinking [on|off]"})
 		m.refreshViewport(true)
@@ -1642,6 +1645,19 @@ func (m Model) setPermissionsCmd(level string) tea.Cmd {
 			note += " — " + res.Note
 		}
 		return actionResultMsg{note: note, perms: res.Level}
+	}
+}
+
+// persistThinkingCmd records the thinking-display choice for the next launch.
+// The display toggle itself is applied locally before this runs.
+func (m Model) persistThinkingCmd(show bool) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := m.rpcCtx()
+		defer cancel()
+		if err := m.client.SetThinking(ctx, show); err != nil {
+			return actionResultMsg{err: err}
+		}
+		return nil
 	}
 }
 

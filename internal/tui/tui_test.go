@@ -32,6 +32,7 @@ type fakeClient struct {
 	sandboxMode      string
 	switchedProvider string
 	permsSet         string
+	thinkingSet      *bool
 	psID             string
 	diffID           string
 	loginProvider    string
@@ -166,12 +167,16 @@ func (f *fakeClient) SwitchProvider(_ context.Context, id string) (protocol.Prov
 	f.switchedProvider = id
 	return protocol.ProviderSetResult{
 		Snapshot: protocol.SessionSnapshot{SessionID: "20261223T070000Z-prov0001", Provider: id, Mode: session.ModeGuided, Model: "gemini-2.5-flash", Effort: "medium"},
-		Note:     "session-scoped switch",
+		Note:     "saved — next launch starts here",
 	}, nil
 }
 func (f *fakeClient) SetPermissions(_ context.Context, level string) (protocol.PermissionsSetResult, error) {
 	f.permsSet = level
 	return protocol.PermissionsSetResult{Level: level, Note: "applied"}, nil
+}
+func (f *fakeClient) SetThinking(_ context.Context, show bool) error {
+	f.thinkingSet = &show
+	return nil
 }
 func (f *fakeClient) Trace(context.Context) (protocol.TraceResult, error) {
 	return protocol.TraceResult{Entries: []protocol.TraceEntry{

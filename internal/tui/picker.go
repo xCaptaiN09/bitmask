@@ -186,7 +186,7 @@ func (m Model) selectPickerRow(kind pickerKind, row pickerRow) (tea.Model, tea.C
 		}
 		m.entries = append(m.entries, transcriptEntry{kind: entryNote, text: "thinking output " + state})
 		m.refreshViewport(true)
-		return m, nil
+		return m, m.persistThinkingCmd(m.showThinking)
 	case pickerMode:
 		return m, m.setModeCmd(session.Mode(row.value))
 	case pickerSandbox:

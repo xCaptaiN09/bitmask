@@ -316,6 +316,11 @@ func (c *Client) SetPermissions(ctx context.Context, level string) (protocol.Per
 	return out, err
 }
 
+func (c *Client) SetThinking(ctx context.Context, show bool) error {
+	var out protocol.AckResult
+	return c.Call(ctx, protocol.MethodThinkingSet, protocol.ThinkingSetParams{Show: show}, &out)
+}
+
 func (c *Client) Trace(ctx context.Context) (protocol.TraceResult, error) {
 	var out protocol.TraceResult
 	err := c.Call(ctx, protocol.MethodSessionTrace, nil, &out)

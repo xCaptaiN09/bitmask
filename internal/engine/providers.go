@@ -92,7 +92,7 @@ func matchesOtherPreset(cfg config.Config) bool {
 
 // SwitchProvider rebuilds the provider client and starts a fresh session.
 // session.start pins provider/model, so switching never mutates a live thread.
-// The change is session-scoped; /setup persists a default.
+// The selection is remembered as the default for the next launch.
 func (e *Engine) SwitchProvider(id string) (protocol.ProviderSetResult, error) {
 	id = strings.ToLower(strings.TrimSpace(id))
 	var preset *config.ProviderPreset
@@ -145,10 +145,24 @@ func (e *Engine) SwitchProvider(id string) (protocol.ProviderSetResult, error) {
 			}
 		}
 	}
+	// Recall the last explicit model/effort for this provider, if any.
+	effort := e.effort
+	if !preset.NeedsURL {
+		last, _, _ := config.LoadLast(e.cfg.LastPath)
+		if m := strings.TrimSpace(last.Models[preset.ID]); m != "" {
+			model = m
+		}
+		if ef := strings.TrimSpace(last.Efforts[preset.ID]); ef != "" {
+			if _, err := config.ValidateEffort(ef); err == nil {
+				effort = ef
+			}
+		}
+	}
 	if model == "" {
 		model = config.DefaultModel(preset.Provider)
 	}
 	newCfg.Model = model
+	newCfg.Effort = effort
 
 	prov, err := config.BuildProvider(newCfg)
 	if err != nil {
@@ -161,7 +175,7 @@ func (e *Engine) SwitchProvider(id string) (protocol.ProviderSetResult, error) {
 	snap, err := e.startSessionLocked(protocol.SessionStartParams{
 		Mode:     e.mode,
 		Model:    model,
-		Effort:   e.effort,
+		Effort:   effort,
 		RepoPath: e.repoPath,
 	}, "", "")
 	if err != nil {
@@ -169,10 +183,15 @@ func (e *Engine) SwitchProvider(id string) (protocol.ProviderSetResult, error) {
 	}
 	e.mu.Unlock()
 	e.emit(protocol.NotifyStatus, snap)
+	e.rememberLast(func(st *config.LastState) {
+		st.Provider = preset.ID
+		rememberModel(st, config.PresetIDFor(newCfg), model)
+		rememberEffort(st, config.PresetIDFor(newCfg), effort)
+	})
 	e.mu.Lock()
 	return protocol.ProviderSetResult{
 		Snapshot: snap,
-		Note:     "session-scoped switch — /setup to persist a default",
+		Note:     "saved — next launch starts on " + preset.Name,
 	}, nil
 }
 

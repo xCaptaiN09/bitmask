@@ -156,7 +156,13 @@ func New(opts Options) (*Engine, error) {
 	default:
 		ca := tools.NewDecisionApprover(e.requestApproval)
 		e.cachedApprover = ca
-		e.permGate = &permissionGate{level: "approval", inner: ca}
+		permLevel := cfg.Permissions
+		switch permLevel {
+		case "approval", "auto", "full":
+		default:
+			permLevel = "approval"
+		}
+		e.permGate = &permissionGate{level: permLevel, inner: ca}
 		e.approver = e.permGate
 	}
 
@@ -456,8 +462,12 @@ func (e *Engine) SetEffort(effort string, confirm bool) (protocol.EffortSetResul
 
 	e.effort = valid
 	snap := e.snapshotLocked()
+	cfg := e.cfg
 	e.mu.Unlock()
 	e.emit(protocol.NotifyStatus, snap)
+	e.rememberLast(func(st *config.LastState) {
+		rememberEffort(st, config.PresetIDFor(cfg), valid)
+	})
 	e.mu.Lock()
 	return protocol.EffortSetResult{
 		Applied:   true,
@@ -493,8 +503,12 @@ func (e *Engine) SetModel(model string, confirm bool) (protocol.ModelSetResult, 
 		if err != nil {
 			return protocol.ModelSetResult{}, err
 		}
+		cfg := e.cfg
 		e.mu.Unlock()
 		e.emit(protocol.NotifyStatus, snap)
+		e.rememberLast(func(st *config.LastState) {
+			rememberModel(st, config.PresetIDFor(cfg), model)
+		})
 		e.mu.Lock()
 		return protocol.ModelSetResult{Applied: true, SessionID: snap.SessionID, Model: snap.Model}, nil
 	}
@@ -516,8 +530,12 @@ func (e *Engine) SetModel(model string, confirm bool) (protocol.ModelSetResult, 
 
 	e.activeModel = model
 	snap := e.snapshotLocked()
+	cfg := e.cfg
 	e.mu.Unlock()
 	e.emit(protocol.NotifyStatus, snap)
+	e.rememberLast(func(st *config.LastState) {
+		rememberModel(st, config.PresetIDFor(cfg), model)
+	})
 	e.mu.Lock()
 	return protocol.ModelSetResult{Applied: true, SessionID: e.sessionID, Model: model}, nil
 }
@@ -551,6 +569,7 @@ func (e *Engine) SetMode(mode session.Mode) (protocol.SessionSnapshot, error) {
 	}
 	e.mu.Unlock()
 	e.emit(protocol.NotifyStatus, snap)
+	e.rememberLast(func(st *config.LastState) { st.Mode = string(mode) })
 	e.mu.Lock()
 	return snap, nil
 }
@@ -617,8 +636,16 @@ func (e *Engine) Handoff(params protocol.HandoffParams) (protocol.HandoffResult,
 	}
 	e.updateIndexLocked()
 	snap = e.snapshotLocked()
+	cfg := e.cfg
+	explicitModel, explicitMode := params.Model, params.Mode
 	e.mu.Unlock()
 	e.emit(protocol.NotifyStatus, snap)
+	e.rememberLast(func(st *config.LastState) {
+		rememberModel(st, config.PresetIDFor(cfg), explicitModel)
+		if explicitMode != "" {
+			st.Mode = string(explicitMode)
+		}
+	})
 	e.mu.Lock()
 
 	return protocol.HandoffResult{

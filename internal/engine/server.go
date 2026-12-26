@@ -283,6 +283,17 @@ func (s *Server) dispatch(ctx context.Context, msg protocol.Message) (protocol.M
 		}
 		return okResp(res), false
 
+	case protocol.MethodThinkingSet:
+		var p protocol.ThinkingSetParams
+		if err := json.Unmarshal(msg.Params, &p); err != nil {
+			return errResp(protocol.CodeInvalidParams, err), false
+		}
+		res, err := s.engine.SetThinking(p.Show)
+		if err != nil {
+			return errResp(protocol.CodeInternalError, err), false
+		}
+		return okResp(res), false
+
 	case protocol.MethodSessionTrace:
 		res, err := s.engine.Trace()
 		if err != nil {

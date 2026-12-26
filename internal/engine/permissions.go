@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/xCaptaiN09/bitmask/internal/config"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
 	"github.com/xCaptaiN09/bitmask/internal/tools"
 )
@@ -61,6 +62,7 @@ func (e *Engine) SetPermissions(level string) (protocol.PermissionsSetResult, er
 		return protocol.PermissionsSetResult{}, fmt.Errorf("permissions are fixed in headless/auto-approve mode")
 	}
 	e.permGate.set(level)
+	e.rememberLast(func(st *config.LastState) { st.Permissions = level })
 	note := map[string]string{
 		"approval": "every new bash command asks first",
 		"auto":     "safe commands run silently; risky commands still ask",

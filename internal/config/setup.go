@@ -192,6 +192,9 @@ func RunSetup(opts SetupOptions) (FileConfig, error) {
 	if err := SaveFile(cfgPath, fc); err != nil {
 		return FileConfig{}, err
 	}
+	// The wizard's choice outranks any stale last-used selection.
+	id := PresetIDFor(Config{Provider: fc.Provider, BaseURL: fc.BaseURL})
+	_ = RememberSelection(DefaultLastPath(), id, fc.Model, fc.Effort, fc.Mode)
 
 	authDesc := "none"
 	switch {

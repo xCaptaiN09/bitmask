@@ -46,6 +46,7 @@ const (
 	MethodProviderList    = "provider.list"
 	MethodProviderSet     = "provider.set"
 	MethodPermissionsSet  = "permissions.set"
+	MethodThinkingSet     = "thinking.set"
 	MethodSessionTrace    = "session.trace"
 	MethodSessionPs       = "session.ps"
 	MethodSessionDiff     = "session.diff"
@@ -381,6 +382,11 @@ type PermissionsSetParams struct {
 type PermissionsSetResult struct {
 	Level string `json:"level"`
 	Note  string `json:"note,omitempty"`
+}
+
+// ThinkingSetParams persists the thinking-display preference.
+type ThinkingSetParams struct {
+	Show bool `json:"show"`
 }
 
 // TraceEntry is one step in the session execution trace.

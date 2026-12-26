@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/xCaptaiN09/bitmask/internal/checkpoint"
+	"github.com/xCaptaiN09/bitmask/internal/config"
 	"github.com/xCaptaiN09/bitmask/internal/protocol"
 	"github.com/xCaptaiN09/bitmask/internal/redact"
 	"github.com/xCaptaiN09/bitmask/internal/sandbox"
@@ -153,6 +154,9 @@ func (e *Engine) SetSandbox(mode string) (protocol.SandboxSetResult, error) {
 		return protocol.SandboxSetResult{}, errors.New("no active session")
 	}
 	e.registry.SetSandbox(valid)
+	e.mu.Unlock()
+	e.rememberLast(func(st *config.LastState) { st.Sandbox = valid })
+	e.mu.Lock()
 	note := ""
 	if valid != sandbox.ModeOff && !sandbox.Available() {
 		note = "Landlock unavailable on this kernel; workspace-write falls back to the confirmation gate, read-only denies bash"

@@ -19,11 +19,12 @@ const (
 	defaultOpenAIModel    = "gpt-5.6"
 )
 
-// Config holds process startup configuration. Session-scoped changes such as
-// /effort never mutate persisted global config.
+// Config holds process startup configuration. Session-scoped changes persist
+// to the last-used state (last.json), never to the /setup defaults (config.json).
 type Config struct {
 	ConfigPath             string
 	ConfigExists           bool
+	LastPath               string
 	Provider               string
 	BaseURL                string
 	APIKey                 string
@@ -45,6 +46,8 @@ type Config struct {
 	Diagnostics            string
 	Keepalive              bool
 	Accent                 string
+	Permissions            string
+	ShowThinking           bool
 }
 
 // LoadFromEnv loads config with precedence: env vars > config file > defaults.
@@ -66,10 +69,21 @@ func Load(configPath string) (Config, error) {
 	}
 
 	fc, exists, loadErr := LoadFile(configPath)
+	lastPath := DefaultLastPath()
+	last, _, _ := LoadLast(lastPath) // corrupt/missing last state never blocks startup
 
 	envProv := strings.ToLower(strings.TrimSpace(os.Getenv("BITMASK_PROVIDER")))
 	fileProv := strings.ToLower(strings.TrimSpace(fc.Provider))
 	prov := envProv
+	var lastPreset *ProviderPreset
+	if prov == "" && strings.TrimSpace(last.Provider) != "" {
+		lastPreset = PresetByID(last.Provider)
+		if lastPreset != nil {
+			prov = lastPreset.Provider
+		} else {
+			prov = strings.ToLower(strings.TrimSpace(last.Provider))
+		}
+	}
 	if prov == "" {
 		prov = fileProv
 	}
@@ -100,8 +114,15 @@ func Load(configPath string) (Config, error) {
 	sameFileProv := fileProv == "" || prov == fileProv
 
 	baseURL := strings.TrimSpace(os.Getenv("BITMASK_BASE_URL"))
-	if baseURL == "" && sameFileProv {
-		baseURL = strings.TrimSpace(fc.BaseURL)
+	if baseURL == "" {
+		switch {
+		case lastPreset != nil && !lastPreset.NeedsURL:
+			baseURL = lastPreset.BaseURL
+		case lastPreset != nil && lastPreset.NeedsURL && fileProv == lastPreset.Provider:
+			baseURL = strings.TrimSpace(fc.BaseURL) // custom relay keeps the saved endpoint
+		case sameFileProv:
+			baseURL = strings.TrimSpace(fc.BaseURL)
+		}
 	}
 
 	apiKey := strings.TrimSpace(os.Getenv("BITMASK_API_KEY"))
@@ -112,16 +133,29 @@ func Load(configPath string) (Config, error) {
 			apiKey = strings.TrimSpace(fc.APIKey)
 		}
 	}
+	if apiKeyEnv == "" && lastPreset != nil && lastPreset.EnvVar != "" {
+		apiKeyEnv = lastPreset.EnvVar
+	}
 
+	presetID := PresetIDFor(Config{Provider: prov, BaseURL: baseURL})
 	model := strings.TrimSpace(os.Getenv("BITMASK_MODEL"))
+	if model == "" {
+		model = strings.TrimSpace(last.Models[presetID])
+	}
 	if model == "" && sameFileProv {
 		model = strings.TrimSpace(fc.Model)
+	}
+	if model == "" && lastPreset != nil && lastPreset.DefaultModel != "" {
+		model = lastPreset.DefaultModel
 	}
 	if model == "" {
 		model = DefaultModel(prov)
 	}
 
 	rawMode := strings.ToLower(strings.TrimSpace(os.Getenv("BITMASK_MODE")))
+	if rawMode == "" {
+		rawMode = strings.ToLower(strings.TrimSpace(last.Mode))
+	}
 	if rawMode == "" {
 		rawMode = strings.ToLower(strings.TrimSpace(fc.Mode))
 	}
@@ -131,6 +165,9 @@ func Load(configPath string) (Config, error) {
 	}
 
 	effort := strings.ToLower(strings.TrimSpace(os.Getenv("BITMASK_EFFORT")))
+	if effort == "" {
+		effort = strings.ToLower(strings.TrimSpace(last.Efforts[presetID]))
+	}
 	if effort == "" {
 		effort = strings.ToLower(strings.TrimSpace(fc.Effort))
 	}
@@ -155,7 +192,10 @@ func Load(configPath string) (Config, error) {
 	if v := strings.TrimSpace(os.Getenv("BITMASK_CHECKPOINTS")); v != "" {
 		checkpoints = envBool("BITMASK_CHECKPOINTS")
 	}
-	sandboxMode := strings.ToLower(strings.TrimSpace(fc.Sandbox))
+	sandboxMode := strings.ToLower(strings.TrimSpace(last.Sandbox))
+	if sandboxMode == "" {
+		sandboxMode = strings.ToLower(strings.TrimSpace(fc.Sandbox))
+	}
 	if v := strings.TrimSpace(os.Getenv("BITMASK_SANDBOX")); v != "" {
 		sandboxMode = strings.ToLower(v)
 	}
@@ -174,9 +214,17 @@ func Load(configPath string) (Config, error) {
 		diagnostics = "auto"
 	}
 
+	permissions := strings.ToLower(strings.TrimSpace(last.Permissions))
+	switch permissions {
+	case "approval", "auto", "full":
+	default:
+		permissions = "approval"
+	}
+
 	return Config{
 		ConfigPath:             configPath,
 		ConfigExists:           exists,
+		LastPath:               lastPath,
 		Provider:               prov,
 		BaseURL:                baseURL,
 		APIKey:                 apiKey,
@@ -194,6 +242,8 @@ func Load(configPath string) (Config, error) {
 		Diagnostics:            diagnostics,
 		Keepalive:              fc.Keepalive,
 		Accent:                 strings.TrimSpace(fc.Accent),
+		Permissions:            permissions,
+		ShowThinking:           last.Thinking != nil && *last.Thinking,
 	}, loadErr
 }
 
@@ -236,14 +286,14 @@ func ModelsFor(cfg Config) []string {
 
 // ValidateEffort checks that effort is a known reasoning level. The live
 // plan catalog is the source of truth for which levels a model accepts;
-// this set is the union across providers (codex adds minimal/xhigh).
+// this set is the union across providers (codex adds minimal/xhigh/ultra).
 func ValidateEffort(effort string) (string, error) {
 	e := strings.ToLower(strings.TrimSpace(effort))
 	switch e {
-	case "minimal", "low", "medium", "high", "xhigh", "max":
+	case "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 		return e, nil
 	default:
-		return "", fmt.Errorf("invalid effort %q (expected minimal, low, medium, high, xhigh, or max)", effort)
+		return "", fmt.Errorf("invalid effort %q (expected minimal, low, medium, high, xhigh, max, or ultra)", effort)
 	}
 }
 
