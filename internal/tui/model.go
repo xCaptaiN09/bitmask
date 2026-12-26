@@ -201,8 +201,8 @@ type Model struct {
 
 	snap            protocol.SessionSnapshot
 	entries         []transcriptEntry
-	streamBuf       strings.Builder
-	thinkingBuf     strings.Builder
+	streamBuf       *strings.Builder
+	thinkingBuf     *strings.Builder
 	thinkingChars   int
 	showThinking    bool
 	activeTool      string
@@ -255,6 +255,8 @@ func New(cfg Config) Model {
 		viewport:     vp,
 		input:        ta,
 		snap:         cfg.InitialSnap,
+		streamBuf:    &strings.Builder{},
+		thinkingBuf:  &strings.Builder{},
 		histIdx:      -1,
 		dark:         true,
 	}
