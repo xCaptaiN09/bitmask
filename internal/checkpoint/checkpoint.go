@@ -85,7 +85,13 @@ func (m *Manager) Capture(sessionID, label string) (Entry, error) {
 	if len(label) > 72 {
 		label = label[:72]
 	}
-	commit, err := git(m.workDir, nil, "commit-tree", tree, "-m", label)
+	// Shadow commits carry their own identity so checkpoints work even when
+	// the user has no git user.name/user.email configured.
+	ident := []string{
+		"GIT_AUTHOR_NAME=bitmask", "GIT_AUTHOR_EMAIL=bitmask@localhost",
+		"GIT_COMMITTER_NAME=bitmask", "GIT_COMMITTER_EMAIL=bitmask@localhost",
+	}
+	commit, err := git(m.workDir, ident, "commit-tree", tree, "-m", label)
 	if err != nil {
 		return Entry{}, err
 	}
